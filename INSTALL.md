@@ -121,7 +121,7 @@ Wähle den kleinsten passenden Schritt:
 | Mehrere Änderungen sollen weg oder die Seite ist schon geschlossen | Werte im Provider-Editor von EasyCLIProxyAPI zurücksetzen, oder die Config aus der Sicherung zurückspielen (nächste Zeile). |
 | Config komplett auf den Stand vor der Installation | EasyCLIProxyAPI beenden, dann `Copy-Item "$backup\config.yaml" "$core\config.yaml" -Force`, EasyCLIProxyAPI starten. Danach sind auch spätere, nicht vom Plugin stammende Config-Änderungen weg. |
 | Plugin abschalten | In EasyCLIProxyAPI unter **Plugins** `model-inspector` deaktivieren. Die Config-Werte bleiben, wie sie sind. |
-| Plugin entfernen | Unter **Plugins** `model-inspector` entfernen. Alternativ: deaktivieren, EasyCLIProxyAPI beenden, `Remove-Item "$core\plugins\windows\amd64\model-inspector-v0.1.0.dll"`, starten. Eine Schattenkopie unter `.shadow` verwaltet der Core selbst. |
+| Plugin entfernen | Unter **Plugins** `model-inspector` entfernen. Alternativ: deaktivieren, EasyCLIProxyAPI beenden, `Remove-Item "$core\plugins\windows\amd64\model-inspector-v*.dll"`, starten. Eine Schattenkopie unter `.shadow` verwaltet der Core selbst. |
 | Eigenen Store wieder entfernen | `store-sources`- und `store-auth`-Einträge aus Abschnitt 2, Schritt 1 löschen, dann die Umgebungsvariable entfernen: `[Environment]::SetEnvironmentVariable('CPA_STORE_GITHUB_TOKEN', $null, 'User')`. Das Token auf GitHub widerrufen. |
 | Core startet nach der Installation nicht mehr | EasyCLIProxyAPI beenden, DLL wie oben entfernen, starten. Hilft das nicht, Config aus der Sicherung zurückspielen. |
 
@@ -140,16 +140,16 @@ Nur wenn der Store nicht nutzbar ist. Lade aus dem Release `model-inspector_<ver
 ```powershell
 $pkg = 'C:\Pfad\zum\entpackten\Paket'
 # Prüfsumme des ZIP muss mit checksums.txt übereinstimmen:
-(Get-FileHash 'C:\Pfad\zu\model-inspector_0.1.0_windows_amd64.zip' -Algorithm SHA256).Hash.ToLower()
+(Get-FileHash 'C:\Pfad\zu\model-inspector_0.1.1_windows_amd64.zip' -Algorithm SHA256).Hash.ToLower()
 ```
 
 1. EasyCLIProxyAPI beenden und prüfen, dass kein Core läuft: `Get-Process cli-proxy-api -ErrorAction SilentlyContinue` darf nichts ausgeben.
 2. DLL kopieren. Der Befehl bricht ab, statt eine vorhandene Datei zu überschreiben:
 
    ```powershell
-   $target = "$core\plugins\windows\amd64\model-inspector-v0.1.0.dll"
+   $target = "$core\plugins\windows\amd64\model-inspector-v0.1.1.dll"
    if (Test-Path $target) { throw "Es gibt bereits $target - zuerst Abschnitt 4 (Plugin entfernen) befolgen." }
-   Copy-Item "$pkg\model-inspector-v0.1.0.dll" $target
+   Copy-Item "$pkg\model-inspector-v0.1.1.dll" $target
    ```
 
 3. EasyCLIProxyAPI starten und unter **Plugins** `model-inspector` aktivieren. Ein neu gefundenes Plugin ist zunächst nicht aktiviert.

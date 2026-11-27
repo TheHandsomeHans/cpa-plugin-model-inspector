@@ -36,11 +36,16 @@
       };
     });
   }
+  // Hosts do not hand the key to embedded plugin pages (the web UI stores it
+  // obfuscated); a key typed here lives only in this variable, never in storage.
+  let enteredKey = '';
   function managementKey() {
     try {
       const auth = JSON.parse(localStorage.getItem('cli-proxy-auth') || 'null');
-      return auth && auth.state && auth.state.managementKey;
-    } catch (_) { return undefined; /* Storage may be unavailable or malformed. */ }
+      const key = auth && auth.state && auth.state.managementKey;
+      if (typeof key === 'string' && key.trim()) return key;
+    } catch (_) { /* Storage may be unavailable, malformed or obfuscated. */ }
+    return enteredKey || undefined;
   }
   async function managementFetch(path, init) {
     let key = managementKey();
@@ -191,14 +196,17 @@
     credentials = []; loaded = false; matches = null; renderSummary(); render();
     try {
       if (typeof managementKey() !== 'string' || !managementKey().trim()) {
-        status.textContent = 'Management authentication is unavailable. Open this plugin from a signed-in host and try Refresh inventory.';
+        status.textContent = 'Management authentication is unavailable. Enter the management key at the top of the page.';
+        keyBox.hidden = false;
         return;
       }
       const response = await managementFetch('/v0/management/model-inspector/inventory', {method: 'GET'});
       if (response.status === 401 || response.status === 403) {
-        status.textContent = 'Management authentication failed. Sign in again in the host, then refresh the inventory.';
+        status.textContent = 'Management authentication failed. Enter the management key again, or sign in again in the host.';
+        enteredKey = ''; keyBox.hidden = false;
         return;
       }
+      keyBox.hidden = true;
       if (!response.ok) throw new Error('inventory unavailable');
       credentials = normalise(await response.json()); loaded = true; limit = 100;
       populateProviders(); renderSummary(); render();
@@ -605,6 +613,14 @@
   [search, provider, kind, state, match, view].forEach(control => control.addEventListener(control === search ? 'input' : 'change', () => { limit = 100; render(); }));
   more.addEventListener('click', () => { limit += 100; render(); });
   refresh.addEventListener('click', load);
+  const keyBox = $('key-box'), keyInput = $('key-input');
+  function useKey() {
+    enteredKey = keyInput.value.trim();
+    keyInput.value = '';
+    if (enteredKey) load();
+  }
+  $('key-submit').addEventListener('click', useKey);
+  keyInput.addEventListener('keydown', event => { if (event.key === 'Enter') useKey(); });
   catalogRefresh.addEventListener('click', () => syncCatalog(true));
   load();
 })();

@@ -33,7 +33,7 @@ func resourceContent() (string, string) {
 	}
 	html = strings.Replace(html, "/* EMBEDDED_STYLE */", css, 1)
 	html = strings.Replace(html, "/* EMBEDDED_SCRIPT */", script, 1)
-	csp := "default-src 'none'; script-src " + hash(script) + "; style-src " + hash(css) + "; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	csp := "default-src 'none'; script-src " + hash(script) + "; style-src " + hash(css) + "; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 	return html, csp
 }
 

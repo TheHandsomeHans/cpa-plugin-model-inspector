@@ -16,4 +16,8 @@
   - The plugin metadata now points to the private repository `TheHandsomeHans/cpa-plugin-model-inspector`.
   - Added `store/registry.json`, the store release format in `scripts/package.ps1`, and an offline test with the core's own store client (`scripts/test-store-install.ps1`) for public and private (token) access.
   - `INSTALL.md` now covers the store path; manual install is kept as a fallback.
+- 0.1.1: The plugin page now works inside the web UI (CPA Manager Plus).
+  - The page allows same-origin framing (`frame-ancestors 'self'`); API responses still forbid framing.
+  - Without a host-provided key, the page asks for the management key and keeps it in memory only. A rejected key is dropped.
+  - Outdated "read only" wording removed.
 - Not yet implemented or verified: complete provider and OAuth inventory, full five-view detail comparison, other API-key provider types (Claude/Codex/Gemini keys), use against the real installed core and desktop WebView, and runtime-effect verification outside the isolated test core. See `TEST_REPORT.md`.

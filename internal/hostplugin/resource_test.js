@@ -20,7 +20,7 @@ class Node {
 }
 function text(node) { return [node.textContent, ...node.children.map(text)].join(' '); }
 function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DISPLAY'}}), reply, throwsStorage = false} = {}) {
-  const ids = ['status', 'results', 'summary', 'search', 'provider', 'kind', 'state', 'match', 'view', 'refresh', 'more', 'result-count', 'reference-start', 'reference-check', 'reference-cancel', 'reference-status', 'reference-result', 'reference-provider', 'reference-model', 'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'preview-result', 'apply', 'backup', 'apply-status', 'history', 'export-history'];
+  const ids = ['status', 'results', 'summary', 'search', 'provider', 'kind', 'state', 'match', 'view', 'refresh', 'more', 'result-count', 'reference-start', 'reference-check', 'reference-cancel', 'reference-status', 'reference-result', 'reference-provider', 'reference-model', 'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'preview-result', 'apply', 'backup', 'apply-status', 'history', 'export-history', 'key-box', 'key-input', 'key-submit'];
   const nodes = Object.fromEntries(ids.map(id => [id, new Node('div')]));
   nodes.view.value = 'models';
   const calls = [], timers = [];
@@ -91,10 +91,29 @@ async function run() {
   await n.refresh.fire('click'); await tick(); assert.equal(calls.length, 6);
   assert.ok(!text(n.status).includes('test-key-NEVER-DISPLAY'));
 
-  for (const auth of [null, '{bad json', JSON.stringify({state: {managementKey: ''}})]) {
+  for (const auth of [null, '{bad json', 'enc::v2::obfuscated-by-web-ui', JSON.stringify({state: {managementKey: ''}})]) {
     const x = setup({auth, reply: () => { throw Error('must not fetch'); }}); await tick();
     assert.equal(x.calls.length, 0); assert.match(x.nodes.status.textContent, /authentication is unavailable/);
+    assert.equal(x.nodes['key-box'].hidden, false);
   }
+  // Without a host key (web UI iframe), a typed key is used, kept in memory only and dropped on 401.
+  let typedStatus = 200;
+  const typed = setup({auth: null, reply: server({inventory: () => typedStatus === 200 ? reply(data) : reply({}, typedStatus)})});
+  await tick();
+  typed.nodes['key-input'].value = '  typed-key-NEVER-DISPLAY ';
+  typed.nodes['key-submit'].fire('click'); await tick();
+  assert.equal(typed.calls[0].options.headers.Authorization, 'Bearer typed-key-NEVER-DISPLAY');
+  assert.equal(typed.nodes['key-input'].value, ''); assert.equal(typed.nodes['key-box'].hidden, true);
+  assert.ok(typed.nodes.results.children.length > 0);
+  typedStatus = 401;
+  await typed.nodes.refresh.fire('click'); await tick();
+  assert.match(typed.nodes.status.textContent, /authentication failed/); assert.equal(typed.nodes['key-box'].hidden, false);
+  const before = typed.calls.length;
+  await typed.nodes.refresh.fire('click'); await tick();
+  assert.equal(typed.calls.length, before, 'rejected key must not be reused');
+  for (const node of Object.values(typed.nodes)) assert.ok(!text(node).includes('typed-key'), 'typed key rendered');
+  typed.nodes['key-submit'].fire('click'); await tick();
+  assert.equal(typed.calls.length, before, 'empty key must not trigger a request');
   const inaccessible = setup({throwsStorage: true, reply: () => { throw Error('must not fetch'); }}); await tick();
   assert.equal(inaccessible.calls.length, 0); assert.match(inaccessible.nodes.status.textContent, /authentication is unavailable/);
   for (const status of [401, 403]) {

@@ -52,7 +52,7 @@ func TestResourceStaticAndCSP(t *testing.T) {
 		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	}
 	script, style := extract("<script>", "</script>"), extract("<style>", "</style>")
-	want := "default-src 'none'; script-src " + hash(script) + "; style-src " + hash(style) + "; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	want := "default-src 'none'; script-src " + hash(script) + "; style-src " + hash(style) + "; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"
 	if csp := a.Headers.Get("Content-Security-Policy"); csp != want {
 		t.Fatalf("CSP: %s", csp)
 	}

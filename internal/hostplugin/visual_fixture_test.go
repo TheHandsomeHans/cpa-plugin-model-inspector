@@ -81,6 +81,11 @@ func TestVisualFixture(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<script>localStorage.setItem('cli-proxy-auth',JSON.stringify({state:{managementKey:'synthetic-fixture-key'}}));location.replace('/v0/resource/plugins/model-inspector/index');</script>`)
 	})
+	// Like the web UI: same-origin iframe, no key handed over.
+	mux.HandleFunc("/fixture-frame", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><title>Frame host</title><script>localStorage.removeItem('cli-proxy-auth')</script><iframe id="plugin" src="/v0/resource/plugins/model-inspector/index" style="width:100%;height:90vh"></iframe>`)
+	})
 	write := func(w http.ResponseWriter, r managementResponse) {
 		for key, values := range r.Headers {
 			for _, value := range values {

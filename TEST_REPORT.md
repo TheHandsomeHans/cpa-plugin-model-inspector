@@ -62,6 +62,11 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
   - Abgelehnt: fehlendes Token und manipulierte Prüfsumme.
   - Die neue DLL mit der echten Repo-URL bestand außerdem den Test mit der Kopie des installierten Cores.
   - Der echte Abruf von GitHub und die Store-Oberfläche der Desktop-GUI sind nicht geprüft.
+- **0.1.1, Web-Oberfläche (28. November 2026):**
+  - Befund in der produktiven Web-Oberfläche: Die Plugin-Seite wurde wegen `frame-ancestors 'none'` nicht eingebettet. Die Web-Oberfläche gibt eingebetteten Plugins keinen Key weiter, sie speichert ihn verschleiert (`enc::v2::`).
+  - JS-Tests bestanden: Eingabefeld bei fehlendem oder verschleiertem Key, eingegebener Key als `Authorization`, Feld danach geleert, nach 401 verworfen und nicht wiederverwendet, kein Key im DOM-Text.
+  - Eingebauter Browser: Fixture-Seite mit gleichursprünglichem iframe ohne gespeicherten Key. Die Seite wird angezeigt; nach Eingabe des synthetischen Keys und Enter laden Inventar, Katalog und Abgleich.
+  - Store-Test und Test mit der Kopie des installierten Cores für 0.1.1 bestanden.
 - Seit 27. November 2026 ist das Projekt ein Git-Repository. Davor gab es im Projektwurzelverzeichnis kein Git-Repository und daher kein `git diff --check`. Für den separaten Core-Quellbaum war `git diff --check` erfolgreich. Die CI-Konfiguration wurde nicht auf einem CI-Server ausgeführt.
 
 ## Abnahmekriterien A01–A20
