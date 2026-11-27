@@ -1,22 +1,65 @@
 package hostplugin
 
 import (
+	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"testing"
 	"time"
+
+	"cpa-model-inspector/internal/matching"
+	"cpa-model-inspector/internal/reference"
 )
 
 // TestVisualFixture is opt-in and only serves synthetic data on an OS-selected
-// loopback port. It exits on /fixture-done or after a bounded timeout.
+// loopback port. Management routes run through the real plugin code with
+// synthetic host callbacks and the synthetic models.dev fixture; nothing is
+// downloaded. It exits on /fixture-done or after a bounded timeout.
 func TestVisualFixture(t *testing.T) {
 	info := os.Getenv("INSPECTOR_VISUAL_INFO")
 	if info == "" {
 		t.Skip("visual fixture not requested")
 	}
+	models := []string{"chat-mini", "shared-id", "shared-id-thinking", "vendor/model-alpha", "fixture/budget-model"}
+	if os.Getenv("INSPECTOR_VISUAL_MANY") == "1" {
+		for i := 0; i < 505; i++ {
+			models = append(models, fmt.Sprintf("vendor/fixture-model-%03d", i))
+		}
+	}
+	hostModels, _ := json.Marshal(map[string]any{"credentials": []any{
+		map[string]any{"id": "fixture-oauth-1", "auth_index": "fixture-1", "provider": "example-oauth", "auth_kind": "oauth", "models": models},
+		map[string]any{"id": "fixture-api-1", "auth_index": "fixture-2", "provider": "example-api", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model"}},
+	}})
+	p, err := New(func(method string, _ []byte) (json.RawMessage, error) {
+		switch method {
+		case "host.auth.models":
+			return hostModels, nil
+		case "host.auth.list":
+			return json.RawMessage(`{"files":[]}`), nil
+		}
+		return nil, errors.New("unexpected callback")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Shutdown()
+	catalog := fixture(t)
+	p.references.fetchDoc = func(ctx context.Context) (*reference.Document, error) {
+		select { // Simulate a short download so the status polling is visible.
+		case <-time.After(1500 * time.Millisecond):
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		return reference.Parse(bytes.NewReader(catalog), reference.ParseOptions{RetrievedAt: time.Now().UTC()})
+	}
+	p.matchOptions = matching.Options{FirstParty: []string{"alpha", "beta"}, ProviderHints: map[string][]string{"example-api": {"alpha"}}, Suffixes: []string{"-thinking"}}
+
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -28,8 +71,7 @@ func TestVisualFixture(t *testing.T) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(w, `<script>localStorage.setItem('cli-proxy-auth',JSON.stringify({state:{managementKey:'synthetic-fixture-key'}}));location.replace('/v0/resource/plugins/model-inspector/index');</script>`)
 	})
-	mux.HandleFunc(ResourcePath, func(w http.ResponseWriter, _ *http.Request) {
-		r := resourceResponse()
+	write := func(w http.ResponseWriter, r managementResponse) {
 		for key, values := range r.Headers {
 			for _, value := range values {
 				w.Header().Add(key, value)
@@ -37,46 +79,29 @@ func TestVisualFixture(t *testing.T) {
 		}
 		w.WriteHeader(r.StatusCode)
 		_, _ = w.Write(r.Body)
-	})
-	mux.HandleFunc(InventoryPath, func(w http.ResponseWriter, r *http.Request) {
+	}
+	mux.HandleFunc(ResourcePath, func(w http.ResponseWriter, _ *http.Request) { write(w, resourceResponse()) })
+	// Stand-in for the core's management router: authenticate, then delegate.
+	management := func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" {
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		models := []string{"vendor/model-alpha", "vendor/model-beta"}
-		if os.Getenv("INSPECTOR_VISUAL_MANY") == "1" {
-			for i := 0; i < 505; i++ {
-				models = append(models, fmt.Sprintf("vendor/fixture-model-%03d", i))
-			}
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 8192))
+		raw, _ := json.Marshal(managementRequest{Method: r.Method, Path: r.URL.Path, HostCallbackID: "fixture", Headers: r.Header, Body: body})
+		var e struct {
+			OK     bool
+			Result managementResponse
 		}
-		_ = json.NewEncoder(w).Encode(map[string]any{"credentials": []any{
-			map[string]any{"credential_id": "fixture-oauth-1", "provider": "example-oauth", "auth_kind": "oauth", "models_state": "known", "models": models},
-			map[string]any{"credential_id": "fixture-api-1", "provider": "example-api", "auth_kind": "api_key", "models_state": "known", "models": []string{"vendor/model-alpha"}},
-		}})
-	})
-	mux.HandleFunc(ReferencePath, func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if json.Unmarshal(p.Handle("management.handle", raw), &e) != nil || !e.OK {
+			http.Error(w, "plugin error", http.StatusBadGateway)
 			return
 		}
-		var request struct {
-			Action string `json:"action"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
-			http.Error(w, "invalid fixture", http.StatusBadRequest)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		if request.Action == "start" {
-			_ = json.NewEncoder(w).Encode(map[string]string{"token": "fixture-job", "state": "running"})
-		} else {
-			_ = json.NewEncoder(w).Encode(map[string]any{"state": "complete", "result": map[string]any{
-				"provider_id": "fixture-provider", "model_id": "fixture-model", "source": map[string]string{"Origin": "https://models.dev/api.json", "RetrievedAt": "2026-01-01T00:00:00Z", "SHA256": "synthetic"},
-				"context_limit": map[string]any{"Present": true, "Value": 4096},
-			}})
-		}
-	})
+		write(w, e.Result)
+	}
+	for _, path := range []string{InventoryPath, ReferencePath, MatchesPath} {
+		mux.HandleFunc(path, management)
+	}
 	mux.HandleFunc("/fixture-done", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "Fixture finished.")
 		select {

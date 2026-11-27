@@ -166,11 +166,11 @@ func startReference(t *testing.T, p *Plugin) string {
 func TestReferenceParallelCancelAndShutdown(t *testing.T) {
 	p := newReferenceTestPlugin(t)
 	entered, stopped := make(chan struct{}), make(chan struct{})
-	p.references.fetch = func(ctx context.Context, _, _ string) (referenceResult, error) {
+	p.references.fetchDoc = func(ctx context.Context) (*reference.Document, error) {
 		close(entered)
 		<-ctx.Done()
 		close(stopped)
-		return referenceResult{}, ctx.Err()
+		return nil, ctx.Err()
 	}
 	token := startReference(t, p)
 	<-entered
@@ -202,11 +202,11 @@ func TestReferenceParallelCancelAndShutdown(t *testing.T) {
 func TestReferenceConcurrentStartsAndQuiesce(t *testing.T) {
 	p := newReferenceTestPlugin(t)
 	entered, stopped := make(chan struct{}), make(chan struct{})
-	p.references.fetch = func(ctx context.Context, _, _ string) (referenceResult, error) {
+	p.references.fetchDoc = func(ctx context.Context) (*reference.Document, error) {
 		close(entered)
 		<-ctx.Done()
 		close(stopped)
-		return referenceResult{}, ctx.Err()
+		return nil, ctx.Err()
 	}
 	const count = 24
 	results := make(chan int, count)
@@ -251,11 +251,11 @@ func TestReferenceShutdownCancelsBeforeCallbackCompletes(t *testing.T) {
 		return nil, errors.New("failed")
 	})
 	entered, stopped := make(chan struct{}), make(chan struct{})
-	p.references.fetch = func(ctx context.Context, _, _ string) (referenceResult, error) {
+	p.references.fetchDoc = func(ctx context.Context) (*reference.Document, error) {
 		close(entered)
 		<-ctx.Done()
 		close(stopped)
-		return referenceResult{}, ctx.Err()
+		return nil, ctx.Err()
 	}
 	startReference(t, p)
 	<-entered
@@ -289,8 +289,8 @@ func TestReferenceShutdownCancelsBeforeCallbackCompletes(t *testing.T) {
 func TestReferenceCompletedJobAndQuiesce(t *testing.T) {
 	p := newReferenceTestPlugin(t)
 	data := fixture(t)
-	p.references.fetch = func(ctx context.Context, provider, model string) (referenceResult, error) {
-		return fetchReferenceWithClient(ctx, provider, model, referenceClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
+	p.references.fetchDoc = func(ctx context.Context) (*reference.Document, error) {
+		return fetchDocumentWithClient(ctx, referenceClient(roundTripFunc(func(*http.Request) (*http.Response, error) {
 			return fakeResponse(200, bytes.NewReader(data), nil), nil
 		})))
 	}
@@ -412,11 +412,11 @@ func (b *cancellingBody) Close() error { close(b.closed); return nil }
 func TestReferenceShutdownDuringResponseRead(t *testing.T) {
 	p := newReferenceTestPlugin(t)
 	entered, closed := make(chan struct{}), make(chan struct{})
-	p.references.fetch = func(ctx context.Context, provider, model string) (referenceResult, error) {
+	p.references.fetchDoc = func(ctx context.Context) (*reference.Document, error) {
 		client := referenceClient(roundTripFunc(func(r *http.Request) (*http.Response, error) {
 			return &http.Response{StatusCode: 200, Header: make(http.Header), ContentLength: -1, Body: &cancellingBody{ctx: r.Context(), entered: entered, closed: closed}}, nil
 		}))
-		return fetchReferenceWithClient(ctx, provider, model, client)
+		return fetchDocumentWithClient(ctx, client)
 	}
 	startReference(t, p)
 	<-entered

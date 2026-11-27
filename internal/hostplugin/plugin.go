@@ -12,6 +12,9 @@ import (
 	"sort"
 	"strings"
 	"sync"
+
+	"cpa-model-inspector/internal/matching"
+	"cpa-model-inspector/internal/reference"
 )
 
 const (
@@ -19,6 +22,7 @@ const (
 	StatusPath    = "/v0/management/model-inspector/status"
 	InventoryPath = "/v0/management/model-inspector/inventory"
 	ReferencePath = "/v0/management/model-inspector/reference"
+	MatchesPath   = "/v0/management/model-inspector/matches"
 	ResourcePath  = "/v0/resource/plugins/model-inspector/index"
 )
 
@@ -32,13 +36,14 @@ type Plugin struct {
 	stopped      bool
 	resourcePath string
 	references   referenceState
+	matchOptions matching.Options
 }
 
 func New(call Callback) (*Plugin, error) {
 	if call == nil {
 		return nil, errors.New("host callback unavailable")
 	}
-	p := &Plugin{call: call, resourcePath: ResourcePath}
+	p := &Plugin{call: call, resourcePath: ResourcePath, matchOptions: matching.DefaultOptions()}
 	if _, err := rand.Read(p.key[:]); err != nil {
 		return nil, errors.New("pseudonym initialization failed")
 	}
@@ -137,7 +142,7 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 			}
 			p.resourcePath = base + "/index"
 		}
-		return success(map[string]any{"routes": []route{{"GET", StatusPath}, {"GET", InventoryPath}, {"POST", ReferencePath}}, "resources": []resource{{"/index", "Model Inspector", "Read-only model inventory"}}})
+		return success(map[string]any{"routes": []route{{"GET", StatusPath}, {"GET", InventoryPath}, {"POST", ReferencePath}, {"GET", MatchesPath}}, "resources": []resource{{"/index", "Model Inspector", "Read-only model inventory"}}})
 	case "management.handle":
 		var req managementRequest
 		if json.Unmarshal(request, &req) != nil {
@@ -160,6 +165,12 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 				return success(jsonResponse(502, map[string]string{"error": "inventory unavailable"}))
 			}
 			return success(jsonResponse(200, inventory))
+		case MatchesPath:
+			matches, err := p.matches(req.HostCallbackID)
+			if err != nil {
+				return success(jsonResponse(502, map[string]string{"error": "inventory unavailable"}))
+			}
+			return success(jsonResponse(200, matches))
 		default:
 			return success(jsonResponse(404, map[string]string{"error": "not found"}))
 		}
@@ -197,6 +208,61 @@ type inventory struct {
 	AccessCapabilities string       `json:"access_capabilities"`
 	PseudonymScope     string       `json:"pseudonym_scope"`
 	Credentials        []credential `json:"credentials"`
+}
+
+type matchEntry struct {
+	Provider        string           `json:"provider"`
+	ModelID         string           `json:"model_id"`
+	CredentialCount int              `json:"credential_count"`
+	Match           matching.Result  `json:"match"`
+	Reference       *referenceResult `json:"reference,omitempty"` // exact matches only
+	ReferenceError  string           `json:"reference_error,omitempty"`
+}
+type matchesResult struct {
+	Catalog catalogInfo  `json:"catalog"`
+	Caveat  string       `json:"caveat"`
+	Models  []matchEntry `json:"models"`
+}
+
+// matches associates every distinct (provider, model) pair of the inventory
+// with the cached catalog. It never downloads; the UI triggers refresh_catalog.
+func (p *Plugin) matches(callbackID string) (matchesResult, error) {
+	inv, err := p.inventory(callbackID)
+	if err != nil {
+		return matchesResult{}, err
+	}
+	doc, info := p.references.catalog()
+	result := matchesResult{Catalog: info, Caveat: reference.ReferenceCaveat, Models: []matchEntry{}}
+	index := map[[2]string]int{}
+	for _, c := range inv.Credentials {
+		for _, m := range c.Models {
+			key := [2]string{c.Provider, m}
+			if i, ok := index[key]; ok {
+				result.Models[i].CredentialCount++
+				continue
+			}
+			index[key] = len(result.Models)
+			result.Models = append(result.Models, matchEntry{Provider: c.Provider, ModelID: m, CredentialCount: 1})
+		}
+	}
+	for i := range result.Models {
+		e := &result.Models[i]
+		e.Match = matching.Match(doc, e.Provider, e.ModelID, p.matchOptions)
+		if e.Match.Status != matching.Exact {
+			continue
+		}
+		ref, err := lookupReference(doc, e.Match.Match.ProviderID, e.Match.Match.ModelID)
+		if err != nil {
+			e.ReferenceError = "reference fields unavailable"
+			continue
+		}
+		e.Reference = &ref
+	}
+	sort.Slice(result.Models, func(i, j int) bool {
+		a, b := result.Models[i], result.Models[j]
+		return a.ModelID < b.ModelID || (a.ModelID == b.ModelID && a.Provider < b.Provider)
+	})
+	return result, nil
 }
 
 func (p *Plugin) pseudonym(kind, id string) string {

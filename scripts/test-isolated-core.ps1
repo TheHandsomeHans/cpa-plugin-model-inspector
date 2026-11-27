@@ -206,6 +206,18 @@ try {
     if ($api.Count -ne 1 -or $fixtureGroup[0].auth_kind -ne 'api_key') { throw 'Synthetic provider is present, but its API-key auth kind is not identifiable in inventory.' }
     if (@($api | Where-Object { @($_.models).Count -gt 0 }).Count -ne 1) { throw 'Synthetic API-key model is missing.' }
     Write-Host 'Isolated Core inventory checks passed.'
+    # The match route never downloads by itself; without a catalog every pair is not_found.
+    $matchesUnauth = Invoke-FixtureGet $port $process.Id '/v0/management/model-inspector/matches' ''
+    if ($matchesUnauth.Status -ne 401 -and $matchesUnauth.Status -ne 403) { throw "Unexpected unauthenticated matches status: $($matchesUnauth.Status)." }
+    $matchesResponse = Invoke-FixtureGet $port $process.Id '/v0/management/model-inspector/matches' $password
+    if ($matchesResponse.Status -ne 200) { throw "Matches returned $($matchesResponse.Status)." }
+    foreach ($secret in @($syntheticApiKey, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) {
+        if ($matchesResponse.Body.Contains($secret)) { throw 'Synthetic sensitive fixture appeared in matches.' }
+    }
+    $matchData = $matchesResponse.Body | ConvertFrom-Json
+    $pairs = @($matchData.models)
+    if ($matchData.catalog.state -ne 'missing' -or $pairs.Count -eq 0 -or @($pairs | Where-Object { $_.match.status -ne 'not_found' }).Count -ne 0) { throw 'Unexpected match result without catalog.' }
+    Write-Host "Match route: catalog=$($matchData.catalog.state), pairs=$($pairs.Count), all not_found without catalog."
 } finally {
     $didExit = $true; $exitCode = 0
     if ($started) {
