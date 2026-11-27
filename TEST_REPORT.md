@@ -55,6 +55,13 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
   - Schreibweg vollständig bestanden: Schreiben, Gegenlesen, Keys und zweite Gruppe unverändert, 412, Laufzeitwirkung über `/v1beta/models`, Undo, jeweils für API-Key und OAuth.
   - Release-Paket `dist/release/model-inspector-v0.1.0-windows-amd64.zip`: DLL, `SHA256SUMS.txt`, `INSTALL.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`. Die Prüfsumme der DLL wurde beim Packen verifiziert.
   - Installation in die produktive Instanz: nicht durchgeführt (Entscheidung des Nutzers, Anleitung in [INSTALL.md](INSTALL.md)).
+- **Eigener Plugin-Store (27. November 2026):** `scripts/test-store-install.ps1` bestanden.
+  - Der Store-Client des Cores (`sdk/pluginstore`, Quellstand 38fe929, Install-Typ `github-release`) lief offline gegen das Release-Paket; GitHub wurde durch lokale Antworten ersetzt.
+  - Ablauf: Registry gelesen und validiert, `releases/latest` abgefragt, ZIP und `checksums.txt` geladen, Prüfsumme geprüft, DLL als `plugins/windows/amd64/model-inspector-v0.1.0.dll` abgelegt. Die DLL ist bytegleich mit dem Build.
+  - Privater Abruf mit Token über die dokumentierten `store-auth`-Regeln: alle Requests mit `Authorization`, Assets über die API-URL.
+  - Abgelehnt: fehlendes Token und manipulierte Prüfsumme.
+  - Die neue DLL mit der echten Repo-URL bestand außerdem den Test mit der Kopie des installierten Cores.
+  - Der echte Abruf von GitHub und die Store-Oberfläche der Desktop-GUI sind nicht geprüft.
 - Seit 27. November 2026 ist das Projekt ein Git-Repository. Davor gab es im Projektwurzelverzeichnis kein Git-Repository und daher kein `git diff --check`. Für den separaten Core-Quellbaum war `git diff --check` erfolgreich. Die CI-Konfiguration wurde nicht auf einem CI-Server ausgeführt.
 
 ## Abnahmekriterien A01–A20

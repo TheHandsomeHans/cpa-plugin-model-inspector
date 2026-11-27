@@ -24,6 +24,8 @@ const (
 	ReferencePath = "/v0/management/model-inspector/reference"
 	MatchesPath   = "/v0/management/model-inspector/matches"
 	PlanPath      = "/v0/management/model-inspector/plan"
+	// Repository is the plugin source and release repository used by the store.
+	Repository = "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector"
 	ResourcePath  = "/v0/resource/plugins/model-inspector/index"
 )
 
@@ -123,10 +125,9 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 	}
 	switch method {
 	case "plugin.register", "plugin.reconfigure":
-		// Experimental compatibility: the host requires a nonempty field, but
-		// no plugin repository has been published. This URN is not the source/
-		// support URL specified by the SDK; release needs a real repository URL.
-		return success(map[string]any{"schema_version": 10, "metadata": map[string]any{"Name": Name, "Version": "0.1.0", "Author": "Model Inspector", "GitHubRepository": "urn:local:model-inspector:unpublished", "ConfigFields": []any{}}, "capabilities": map[string]bool{"management_api": true}})
+		// GitHubRepository is required by the host and names the repository
+		// whose releases the plugin store installs.
+		return success(map[string]any{"schema_version": 10, "metadata": map[string]any{"Name": Name, "Version": "0.1.0", "Author": "TheHandsomeHans", "GitHubRepository": Repository, "ConfigFields": []any{}}, "capabilities": map[string]bool{"management_api": true}})
 	case "plugin.quiesce", "plugin.shutdown":
 		p.stopped = true
 		p.references.wait()

@@ -12,4 +12,8 @@
   - The page writes through the core config API with `If-Match` and chains ETags across sections, then reads back.
   - Also included: undo history with JSON export, an optional config backup download, and a Model Meta Sync guard. The output limit stays read-only because the core has no field for it.
 - The isolated core test covers writing, read-back, untouched keys and groups, stale-ETag 412, runtime effect via `/v1beta/models`, and undo for both kinds.
+- Distribution through an own plugin store:
+  - The plugin metadata now points to the private repository `TheHandsomeHans/cpa-plugin-model-inspector`.
+  - Added `store/registry.json`, the store release format in `scripts/package.ps1`, and an offline test with the core's own store client (`scripts/test-store-install.ps1`) for public and private (token) access.
+  - `INSTALL.md` now covers the store path; manual install is kept as a fallback.
 - Not yet implemented or verified: complete provider and OAuth inventory, full five-view detail comparison, other API-key provider types (Claude/Codex/Gemini keys), use against the real installed core and desktop WebView, and runtime-effect verification outside the isolated test core. See `TEST_REPORT.md`.

@@ -39,7 +39,15 @@ pwsh -NoProfile -File scripts/build.ps1 -OutputDirectory 'dist/<neuer-ordner>'  
 
 Live-Test gegen models.dev nur auf Wunsch: `$env:INSPECTOR_LIVE_REFERENCE='1'` + `go test -count=1 -run '^TestLiveReferenceCatalog$' ./internal/hostplugin`.
 
-Die DLL muss `model-inspector-v0.1.0.dll` heißen (der Core leitet daraus die Plugin-ID ab).
+Die DLL muss `model-inspector-v<version>.dll` heißen (der Core leitet daraus die Plugin-ID ab).
+
+Release (eigener Store, privates Repo `TheHandsomeHans/cpa-plugin-model-inspector`):
+1. `scripts/build.ps1`
+2. `scripts/package.ps1`: Store-Format `model-inspector_<version>_windows_amd64.zip` und `checksums.txt`.
+3. `scripts/test-store-install.ps1`: offline mit dem Store-Client des Cores.
+4. `gh release create v<version>` mit beiden Assets, aber nur nach ausdrücklicher Freigabe durch den Nutzer.
+
+Version steht in `internal/hostplugin/plugin.go`, `scripts/build.ps1` und `store/registry.json`.
 
 ## Doku
 

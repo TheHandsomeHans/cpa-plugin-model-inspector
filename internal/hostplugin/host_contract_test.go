@@ -104,17 +104,16 @@ func TestReferenceHostRegistrationAndManagementWireContract(t *testing.T) {
 		if reg.SchemaVersion != 10 || !hostAcceptsManagementRegistration(reg) {
 			t.Fatalf("%s rejected by reference host: %+v", method, reg)
 		}
-		// The unpublished URN meets the host's nonempty check, but is not the
-		// source/support repository URL specified by the SDK.
-		if reg.Metadata.GitHubRepository != "urn:local:model-inspector:unpublished" {
-			t.Fatalf("unexpected repository marker: %q", reg.Metadata.GitHubRepository)
+		// The store resolves releases from https://github.com/{owner}/{repo}.
+		if reg.Metadata.GitHubRepository != "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector" {
+			t.Fatalf("unexpected repository: %q", reg.Metadata.GitHubRepository)
 		}
 		// Reproduce the observed pre-fix failure independently of the fix.
 		reg.Metadata.GitHubRepository = ""
 		if hostAcceptsManagementRegistration(reg) {
 			t.Fatal("missing repository accepted")
 		}
-		reg.Metadata.GitHubRepository = "urn:local:model-inspector:unpublished"
+		reg.Metadata.GitHubRepository = Repository
 		reg.Capabilities.ManagementAPI = false
 		if hostAcceptsManagementRegistration(reg) {
 			t.Fatal("missing capability accepted")

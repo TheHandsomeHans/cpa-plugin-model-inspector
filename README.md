@@ -34,7 +34,13 @@ Der Host kann einige Einträge ausblenden und eine Registry-Liste ist weder ein 
 
 ## Sicherheit und Testinstallation
 
-Für den Einsatz in einer echten Installation gibt es eine Schritt-für-Schritt-Anleitung mit Sicherung, erstem Testlauf und Rückweg: [INSTALL.md](INSTALL.md). Das Paket entsteht mit `scripts/build.ps1 -OutputDirectory dist/<build>` und danach `scripts/package.ps1 -BuildDirectory dist/<build> -OutputDirectory dist/<release>` (ZIP mit DLL, Prüfsummen, Anleitung und Lizenz).
+Für den Einsatz in einer echten Installation gibt es eine Schritt-für-Schritt-Anleitung mit Sicherung, erstem Testlauf und Rückweg: [INSTALL.md](INSTALL.md). Regulär installiert der eigene Plugin-Store aus den GitHub-Releases dieses privaten Repositorys ([store/registry.json](store/registry.json)).
+
+**Release bauen:**
+1. `scripts/build.ps1 -OutputDirectory dist/build-<version>` baut die DLL.
+2. `scripts/package.ps1 -BuildDirectory dist/build-<version> -OutputDirectory dist/release-<version> -Version <version>` erzeugt das Store-Format: `model-inspector_<version>_windows_amd64.zip` (DLL im Wurzelverzeichnis) und `checksums.txt`.
+3. `scripts/test-store-install.ps1 -ReleaseDirectory dist/release-<version> -Version <version>` installiert das Paket offline mit dem Store-Client des Cores, öffentlich und privat mit Token. Manipulierte Prüfsummen und fehlende Tokens müssen dabei abgelehnt werden.
+4. Release anlegen: `gh release create v<version>` mit beiden Dateien als Assets.
 
 Native Plugins laufen im Core-Prozess. Ein fehlerhaftes Plugin kann den Prozess beeinträchtigen. **Nicht in der produktiven Installation laden oder aktivieren.** Die DLL wurde in einem separaten Test-Core-Abbild mit synthetischen Credentials geladen, aber nicht in der laufenden produktiven Core-/GUI-Installation. Ein experimenteller Integrationstest benötigt eine vollständig separate Core-Instanz mit eigenem Verzeichnis, eigenem freien Port, synthetischer Konfiguration und eigenen Test-Credentials. Die produktive Instanz und deren Konfiguration, Schlüssel und Plugins bleiben unverändert.
 
@@ -116,4 +122,4 @@ node internal/hostplugin/resource_test.js
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): SDK- und Beispielattribution.
 - [CPA_Model_Inspector_Arbeitsanforderung.md](CPA_Model_Inspector_Arbeitsanforderung.md): ursprünglicher Arbeitsauftrag.
 
-Das vom Core geforderte Metadatum `GitHubRepository` trägt momentan den expliziten Nichtveröffentlichungswert `urn:local:model-inspector:unpublished`; das ist keine SDK-konforme Repository-URL und keine Store-Freigabe. Die MIT-Lizenz in [LICENSE](LICENSE) ist der Projektvorschlag; vor einer Veröffentlichung müssen insbesondere Autorenschaft und Fremdcode-Attribution abschließend geprüft werden. Es wurde nichts veröffentlicht.
+Das vom Core geforderte Metadatum `GitHubRepository` zeigt auf das private Repository `https://github.com/TheHandsomeHans/cpa-plugin-model-inspector`. Aus dessen Releases installiert der eigene Plugin-Store ([store/registry.json](store/registry.json), Anleitung in [INSTALL.md](INSTALL.md)). Lizenz: MIT ([LICENSE](LICENSE)), Attribution für CLIProxyAPI in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Eine Veröffentlichung im offiziellen Store ist nicht erfolgt.
