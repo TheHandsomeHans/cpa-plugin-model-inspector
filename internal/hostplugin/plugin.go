@@ -25,8 +25,8 @@ const (
 	MatchesPath   = "/v0/management/model-inspector/matches"
 	PlanPath      = "/v0/management/model-inspector/plan"
 	// Repository is the plugin source and release repository used by the store.
-	Repository = "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector"
-	ResourcePath  = "/v0/resource/plugins/model-inspector/index"
+	Repository   = "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector"
+	ResourcePath = "/v0/resource/plugins/model-inspector/index"
 )
 
 // Callback returns the host RPC result, not the surrounding envelope.
