@@ -34,6 +34,8 @@ Der Host kann einige Einträge ausblenden und eine Registry-Liste ist weder ein 
 
 ## Sicherheit und Testinstallation
 
+Für den Einsatz in einer echten Installation gibt es eine Schritt-für-Schritt-Anleitung mit Sicherung, erstem Testlauf und Rückweg: [INSTALL.md](INSTALL.md). Das Paket entsteht mit `scripts/build.ps1 -OutputDirectory dist/<build>` und danach `scripts/package.ps1 -BuildDirectory dist/<build> -OutputDirectory dist/<release>` (ZIP mit DLL, Prüfsummen, Anleitung und Lizenz).
+
 Native Plugins laufen im Core-Prozess. Ein fehlerhaftes Plugin kann den Prozess beeinträchtigen. **Nicht in der produktiven Installation laden oder aktivieren.** Die DLL wurde in einem separaten Test-Core-Abbild mit synthetischen Credentials geladen, aber nicht in der laufenden produktiven Core-/GUI-Installation. Ein experimenteller Integrationstest benötigt eine vollständig separate Core-Instanz mit eigenem Verzeichnis, eigenem freien Port, synthetischer Konfiguration und eigenen Test-Credentials. Die produktive Instanz und deren Konfiguration, Schlüssel und Plugins bleiben unverändert.
 
 **Bekannte Grenzen des Schreibwegs:**
@@ -107,6 +109,7 @@ node internal/hostplugin/resource_test.js
 
 ## Architektur und Quellen
 
+- [INSTALL.md](INSTALL.md): Installation in EasyCLIProxyAPI, erster Einsatz, Rückweg und Deinstallation.
 - [RECON.md](RECON.md): lokal festgestellte Versionen, Plugin-ABI, Quellen und Capability-Grenzen.
 - [ARCHITECTURE.md](ARCHITECTURE.md): Vertrauensgrenzen, Datenfluss und Grund für fail-closed Apply.
 - [TEST_REPORT.md](TEST_REPORT.md): ausgeführte Tests und A01–A20-Abnahmeabgleich.

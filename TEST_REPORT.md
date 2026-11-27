@@ -49,6 +49,12 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
     - OAuth: `oauth.settings.codex` neu angelegt, Laufzeitwirkung 777777 sichtbar, Undo ergibt leere Settings.
     - Belegt: Kommentare in der ersetzten Liste gehen verloren.
     - Nicht gegen die produktive Instanz ausgeführt.
+- **Kopie der installierten Core-EXE (27. November 2026):** `scripts/test-isolated-core.ps1 -CoreExecutable C:\EasyCLIProxyAPI\cpa-core\cli-proxy-api.exe -PluginDll dist/apply-v1/model-inspector-v0.1.0.dll -AllowUnknownApiKeyKind` bestanden (Exit 0).
+  - Das Skript kopiert die EXE in ein eigenes Verzeichnis unter `build/` und startet die Kopie mit synthetischer Config. Die laufende Instanz und ihre Dateien wurden nur gelesen.
+  - Erwartete Warnung: Ohne `auth_kind`-Patch meldet dieser Core die API-Key-Verbindungen als `unknown`.
+  - Schreibweg vollständig bestanden: Schreiben, Gegenlesen, Keys und zweite Gruppe unverändert, 412, Laufzeitwirkung über `/v1beta/models`, Undo, jeweils für API-Key und OAuth.
+  - Release-Paket `dist/release/model-inspector-v0.1.0-windows-amd64.zip`: DLL, `SHA256SUMS.txt`, `INSTALL.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`. Die Prüfsumme der DLL wurde beim Packen verifiziert.
+  - Installation in die produktive Instanz: nicht durchgeführt (Entscheidung des Nutzers, Anleitung in [INSTALL.md](INSTALL.md)).
 - Seit 27. November 2026 ist das Projekt ein Git-Repository. Davor gab es im Projektwurzelverzeichnis kein Git-Repository und daher kein `git diff --check`. Für den separaten Core-Quellbaum war `git diff --check` erfolgreich. Die CI-Konfiguration wurde nicht auf einem CI-Server ausgeführt.
 
 ## Abnahmekriterien A01–A20
@@ -73,7 +79,7 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
 | A16 | Teilweise | Ein wiederholtes Apply gleicher Werte ergibt einen leeren Diff (getestet, wird auch zum Gegenlesen genutzt). Abweichende manuelle Werte werden nur per Opt-in überschrieben. Es gibt keine Persistenz des Verlaufs und keine expliziten Locks. |
 | A17 | Teilweise | 507 synthetische Modellnamen im Browser angezeigt und durchsuchbar; grobe Einzelmessung oben. Kein Lasttest mit 500 realen, getrennten Modellzugängen oder echtem Core. |
 | A18 | Teilweise | Registry-Refresh und automatischer Abgleich erzeugen keine Inference: Es gibt nur einen öffentlichen Katalogabruf ohne Credentials, höchstens alle 24 Stunden. Weitere Quellen wie Hersteller-APIs sind nicht angebunden. |
-| A19 | Teilweise | Windows-DLL und Prüfsumme lokal gebaut; das Laden im getrennten Core ist nachgewiesen. Store-kompatibles Paket und Installation in der Desktop-GUI fehlen. |
+| A19 | Teilweise | Windows-DLL, ZIP-Paket mit Prüfsummen sowie eine Install-, Uninstall- und Rückweg-Anleitung ([INSTALL.md](INSTALL.md)) liegen vor. Laden und Schreibweg sind auch mit einer Kopie der installierten Core-EXE nachgewiesen. Ein Store-kompatibles Paket und ein Installationstest in der Desktop-GUI fehlen. |
 | A20 | Teilweise | `RECON.md` dokumentiert bekannte Grenzen des untersuchten Core-Stands; nicht jeder installierte Channel ist individuell live verifiziert. |
 
 ## Sicherheitsstatus

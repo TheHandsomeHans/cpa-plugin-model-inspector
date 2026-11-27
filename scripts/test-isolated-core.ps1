@@ -1,7 +1,11 @@
 # Requires PowerShell 7 on Windows. This test never signals or terminates a process.
 param(
     [Parameter(Mandatory = $true)] [string] $CoreExecutable,
-    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/core-test-optin/model-inspector-v0.1.0.dll')
+    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/core-test-optin/model-inspector-v0.1.0.dll'),
+    # Cores without the optional auth_kind patch report API-key connections as
+    # unknown. This switch reports that known gap as a warning instead of
+    # failing, so the write-path checks still run against such a core.
+    [switch] $AllowUnknownApiKeyKind
 )
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or $PSVersionTable.PSVersion.Major -lt 7) { throw 'Windows and PowerShell 7 are required.' }
@@ -229,8 +233,12 @@ try {
     if ($fixtureGroup.Count -ne 1 -or @($fixtureGroup[0].models).Count -eq 0) { throw 'Synthetic API-key provider or model is missing.' }
     Write-Host "Synthetic provider models: $(@($fixtureGroup[0].models) -join ', ')."
     if (@($fixtureGroup[0].models) -notcontains 'fixture/synthetic-alias') { throw 'Expected prefixed synthetic alias is missing.' }
-    if ($api.Count -ne 2 -or $fixtureGroup[0].auth_kind -ne 'api_key') { throw 'Synthetic provider is present, but its API-key auth kind is not identifiable in inventory.' }
-    if (@($api | Where-Object { @($_.models).Count -gt 0 }).Count -ne 2) { throw 'Synthetic API-key model is missing.' }
+    if ($api.Count -ne 2 -or $fixtureGroup[0].auth_kind -ne 'api_key') {
+        $unknownCompat = @($data.credentials | Where-Object { $_.provider -like 'openai-compatible-*' -and $_.auth_kind -eq 'unknown' })
+        if (-not $AllowUnknownApiKeyKind -or $unknownCompat.Count -ne 2) { throw 'Synthetic provider is present, but its API-key auth kind is not identifiable in inventory.' }
+        Write-Warning 'This core reports API-key auth kind as unknown (known gap without the auth_kind patch); continuing because -AllowUnknownApiKeyKind is set.'
+    }
+    if (@($data.credentials | Where-Object { $_.provider -like 'openai-compatible-*' -and @($_.models).Count -gt 0 }).Count -ne 2) { throw 'Synthetic API-key model is missing.' }
     Write-Host 'Isolated Core inventory checks passed.'
     # The match route never downloads by itself; without a catalog every pair is not_found.
     $matchesUnauth = Invoke-FixtureGet $port $process.Id '/v0/management/model-inspector/matches' ''
