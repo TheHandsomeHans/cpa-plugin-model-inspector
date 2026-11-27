@@ -1,0 +1,19 @@
+# Local credentials and private configuration
+managementkey.txt
+*.env
+.env*
+config.yaml
+config.yml
+*.key
+*.pem
+
+# Local build and test outputs
+/dist/
+/build/
+*.test.exe
+*.prof
+/cmd/model-inspector/model-inspector.dll
+/cmd/model-inspector/model-inspector.h
+
+# Claude Code: personal local settings
+.claude/settings.local.json

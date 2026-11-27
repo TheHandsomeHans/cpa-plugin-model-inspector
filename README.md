@@ -1,0 +1,96 @@
+# CPA Model Inspector — Entwicklungsstand
+
+**Noch kein vollständiger MVP und nicht für die produktive Installation freigegeben.** Der aktuelle Stand bietet ein natives, lesendes Registry-Inventar mit einer Plugin-Oberfläche sowie separat getestete Bausteine für Referenzdaten, Metadatenvergleich und eine künftige abgesicherte Konfigurationsänderung. Vollständige OAuth-/API-Key-Abdeckung, Detailvergleich, produktives Apply, Reload-Prüfung und Rollback sind noch nicht nachgewiesen. Die genauen Abnahmelücken stehen in [TEST_REPORT.md](TEST_REPORT.md).
+
+## Was bereits verfügbar ist
+
+- Native CLIProxyAPI-C-ABI-Anbindung (ABI 1, untersuchtes RPC-Schema 10) mit ausschließlich lesenden Managementrouten.
+- Inventar von vom Host gemeldeten Credentials und Modell-IDs, getrennt nach Credential und soweit vom Host belegt nach OAuth bzw. API-Key. Pseudonyme gelten nur für die jeweilige Plugin-Lebensdauer. Unbekannte Daten und Vollständigkeit sind entsprechend gekennzeichnet.
+- Statische, in das Plugin eingebettete Oberfläche mit Suche, Provider-/Authentifizierungsfiltern und Credential-Varianten. In EasyCLIProxyAPI 0.3.120 kann sie den vom Host für denselben Ursprung bereitgestellten Management-Key für den authentifizierten lesenden Abruf verwenden. Kein Key wird durch das Plugin gespeichert oder angezeigt. Ein realer Host-WebView-Test steht aus.
+- Optionaler, ausdrücklich gestarteter Abruf des öffentlichen models.dev-Katalogs über eine fest vorgegebene HTTPS-Adresse. Ein manuell eingegebenes Provider-/Modellpaar wird ausschließlich exakt zugeordnet; die Anzeige kennzeichnet die Quelle als ergänzende Referenz und fehlende Vergleichswerte als unbekannt. Status und Abbruch sind manuell bedienbar; Provider-Credentials und die eingegebenen IDs werden nicht an models.dev gesendet.
+- Isolierte Komponenten für Feldprovenienz und konservative Empfehlungen sowie ein fail-closed Änderungsgerüst. Diese Komponenten sind nicht gleichbedeutend mit einem vollständigen integrierten Vergleich oder Apply.
+
+![Inventaroberfläche mit synthetischen Testdaten](docs/inventory-fixture.png)
+
+Der Screenshot zeigt einen früheren Stand der Inventaransicht mit ausschließlich synthetischen Daten im isolierten Testbrowser; der später ergänzte Referenzbereich ist nicht abgebildet.
+
+Der installierte Core liefert für manche API-Key-Verbindungen keinen eindeutig zuordenbaren Auth-Typ; sie bleiben deshalb `unknown`. Ein [optionaler Patch für einen separaten Test-Core](patches/cliproxyapi-auth-kind.patch) ergänzt eine geheimnisfreie Typauskunft und wurde mit synthetischen Daten geprüft. Das Feld wird nur auf ausdrückliches `include_auth_kind`-Opt-in zurückgegeben; bestehende Abfragen bleiben unverändert. Es gibt die Core-Klassifikation wieder, die bei ungewöhnlichen oder widersprüchlichen Metadaten unzutreffend sein kann. Die Kompatibilität mit beliebigen Fremdplugins ist nicht vollständig geprüft. Der Patch ist nicht in der produktiven Installation angewendet und nicht als Update für deren modifizierten Core freigegeben.
+
+Der Host kann einige Einträge ausblenden und eine Registry-Liste ist weder ein Account-Entitlement noch ein Live-Beweis. Frei vergebene Modell- und Providernamen können selbst sensible Informationen enthalten. Die Oberfläche zeigt absichtlich keine Auth-Dateien, E-Mails oder Tokenwerte an. Keine Inference und kein LLM-Aufruf gehören zum Inventarscan.
+
+## Sicherheit und Testinstallation
+
+Native Plugins laufen im Core-Prozess. Ein fehlerhaftes Plugin kann den Prozess beeinträchtigen. **Nicht in der produktiven Installation laden oder aktivieren.** Die DLL wurde in einem separaten Test-Core-Abbild mit synthetischen Credentials geladen, aber nicht in der laufenden produktiven Core-/GUI-Installation. Ein experimenteller Integrationstest benötigt eine vollständig separate Core-Instanz mit eigenem Verzeichnis, eigenem freien Port, synthetischer Konfiguration und eigenen Test-Credentials. Die produktive Instanz und deren Konfiguration, Schlüssel und Plugins bleiben unverändert.
+
+Es gibt derzeit keinen unterstützten produktiven Schreibpfad, keine Preview-/Apply-/Rollback-Oberfläche und keine produktive Rollback-Historie. Deshalb ist ein vollständiger Safe-Apply-Dry-Run noch nicht verfügbar. Das Safepatch-Testpaket zeigt den vorgesehenen Mechanismus nur mit synthetischen Fixtures. Die lokale Präsenz von Model Meta Sync wurde festgestellt; dessen Aktivierung wurde nicht geprüft und konkurrierende Schreiboperationen wurden nicht freigegeben.
+
+## Bauen und testen
+
+Voraussetzungen: Windows amd64, Go mit CGO und ein kompatibler C-Compiler; für die JavaScript-Verhaltenstests Node.js. Die lokal verwendeten Versionen und Ergebnisse: [TEST_REPORT.md](TEST_REPORT.md). PowerShell 7 wurde erfolgreich verwendet:
+
+```powershell
+pwsh -NoProfile -File scripts/build.ps1
+```
+
+Das Skript prüft erst die Tests und erstellt eine DLL samt SHA-256-Datei unter `dist/`. Der aktuelle Entwicklungsbuild unter `dist/core-test-optin/` verwendet den für die Plugin-ID notwendigen Namen `model-inspector-v0.1.0.dll` und wurde in einem getrennten Core-Abbild geladen. Ältere Builds unter `dist/` und `dist/with-reference/` haben einen anderen Namen; der Core leitet daraus eine andere Plugin-ID ab. Bereits vorhandene gleichnamige Ausgabedateien werden nicht überschrieben. Für einen weiteren Build kann ein neues Projekt-Unterverzeichnis gewählt werden:
+
+```powershell
+pwsh -NoProfile -File scripts/build.ps1 -OutputDirectory 'dist/another-build'
+```
+
+Unter Windows PowerShell 5.1 kann die konfigurierte Execution Policy die Ausführung von Skripten untersagen. Keine Richtlinie oder Sicherheitsfunktion dafür deaktivieren. Alternativ Go-Build und Tests in einer freigegebenen Umgebung nach denselben Argumenten aus `scripts/build.ps1` ausführen.
+
+Die Prüfung des tatsächlichen öffentlichen Katalogs ist standardmäßig deaktiviert. Sie kann separat mit `$env:INSPECTOR_LIVE_REFERENCE = '1'` und `go test -count=1 -run '^TestLiveReferenceCatalog$' ./internal/hostplugin` angefordert werden; danach die Umgebungsvariable in der Test-Shell wieder entfernen. Es wird genau ein öffentlicher Abruf ohne Provider-Credentials ausgeführt.
+
+Der optionale Integrationstest benötigt den Pfad zu einer Core-EXE; er kopiert sie in ein neues Verzeichnis unter `build/`, verwendet dort ausschließlich generierte Test-Credentials und lädt nur die angegebene Test-DLL. Der Test-Core beendet sich regulär über seinen eigenen Inaktivitätsmechanismus. Er wird nicht gewaltsam beendet. Gegen eine Kopie des aktuell installierten Cores schlägt der vollständige Test wegen der nicht auflösbaren API-Key-Klassifikation erwartungsgemäß fehl; mit dem eigens erweiterten Test-Core ist er bestanden:
+
+```powershell
+pwsh -NoProfile -File scripts/test-isolated-core.ps1 -CoreExecutable $env:CPA_TEST_CORE_BINARY
+```
+
+Die Testdaten und EXE-Kopien bleiben zur Nachprüfung unter `build/` liegen. Die Proxy-Einstellungen leiten bekannte Hintergrundabrufe an einen lokalen Test-Sink; für eine modifizierte Core-Binärdatei ist vollständige Netzwerkisolation dadurch nicht bewiesen. Ein Test mit echten Credentials oder auf der produktiven Instanz ist nicht vorgesehen.
+
+### Optionalen Test-Core nachbauen
+
+Der [Opt-in-Patch](patches/cliproxyapi-auth-kind.patch) ist ausschließlich für einen **neuen, separaten Checkout** des öffentlichen Core-Commits `38fe929502f19f7cce03c69c19aacddf30f1ef5e` bestimmt. `cliproxyapi-auth-kind.pre-optin.patch` ist lediglich ein historischer Zwischenstand und soll nicht angewendet werden. Vor dem Anwenden in diesem Checkout `git status --short` und `git apply --check` ausführen; niemals einen vorhandenen oder produktiven Core-Quellbaum überschreiben. Die getestete lokale Quellkopie liegt unter `build/isolated-core-source`, der separate Go-Workspace und die Build-Caches unter `build/core-build-control`. Das Go-Kommando wurde vom Projektverzeichnis aus mit `GOWORK` auf den getrennten Workspace ausgeführt, nicht aus dem heruntergeladenen Quellverzeichnis. `build/go.mod` grenzt die dortigen Testquellen und Caches bei `go test ./...` vom Plugin-Modul ab; solange diese Artefakte vorhanden sind, muss diese Datei erhalten bleiben. Go/CGO lädt dabei die im Core festgelegten Go-Module und prüft deren Summen.
+
+Mit dem hier noch vorhandenen getrennten Checkout und Workspace lässt sich der gezielte Hosttest in einer eigenen PowerShell-Sitzung wiederholen; die Modul- und Build-Caches bleiben dabei unter `build/`:
+
+```powershell
+$env:GOWORK = (Resolve-Path 'build/core-build-control/go.work').Path
+$env:GOMODCACHE = (Resolve-Path 'build/core-build-control/modcache').Path
+$env:GOCACHE = (Resolve-Path 'build/core-build-control/gocache').Path
+$env:GOTOOLCHAIN = 'local'
+$env:GOPROXY = 'off'
+go test -race -p 4 -count=1 -run '^TestIsolatedHostAuthModelsIncludesOnlyNonsecretAuthKind$' github.com/router-for-me/CLIProxyAPI/v8/internal/pluginhost
+if ($LASTEXITCODE -ne 0) { throw 'Host test failed' }
+```
+
+Die bereits hier gebaute Test-EXE kann mit dem vorhandenen Testskript erneut geprüft werden:
+
+```powershell
+pwsh -NoProfile -File scripts/test-isolated-core.ps1 `
+  -CoreExecutable 'build/core-build-control/cli-proxy-api-optin.exe' `
+  -PluginDll 'dist/core-test-optin/model-inspector-v0.1.0.dll'
+```
+
+Diese EXE ist ein separates Forschungsartefakt aus dem öffentlichen Quellstand, **kein Ersatz für den installierten modifizierten Core**. Die tatsächlich getesteten Befehle und Grenzen stehen in `TEST_REPORT.md`.
+
+Weitere Prüfungen:
+
+```powershell
+go test -count=1 ./...
+go test -race -count=1 ./...
+go vet ./...
+node internal/hostplugin/resource_test.js
+```
+
+## Architektur und Quellen
+
+- [RECON.md](RECON.md): lokal festgestellte Versionen, Plugin-ABI, Quellen und Capability-Grenzen.
+- [ARCHITECTURE.md](ARCHITECTURE.md): Vertrauensgrenzen, Datenfluss und Grund für fail-closed Apply.
+- [TEST_REPORT.md](TEST_REPORT.md): ausgeführte Tests und A01–A20-Abnahmeabgleich.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md): SDK- und Beispielattribution.
+- [CPA_Model_Inspector_Arbeitsanforderung.md](CPA_Model_Inspector_Arbeitsanforderung.md): ursprünglicher Arbeitsauftrag.
+
+Das vom Core geforderte Metadatum `GitHubRepository` trägt momentan den expliziten Nichtveröffentlichungswert `urn:local:model-inspector:unpublished`; das ist keine SDK-konforme Repository-URL und keine Store-Freigabe. Die MIT-Lizenz in [LICENSE](LICENSE) ist der Projektvorschlag; vor einer Veröffentlichung müssen insbesondere Autorenschaft und Fremdcode-Attribution abschließend geprüft werden. Es wurde nichts veröffentlicht.

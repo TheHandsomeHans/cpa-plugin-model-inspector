@@ -1,0 +1,95 @@
+{
+  "alpha": {
+    "id": "alpha",
+    "name": "Alpha Fixture Gateway",
+    "env": ["ALPHA_API_KEY"],
+    "npm": "@ai-sdk/openai-compatible",
+    "doc": "https://example.invalid/docs/models",
+    "models": {
+      "chat-mini": {
+        "id": "chat-mini",
+        "name": "Chat Mini",
+        "family": "chat-mini-family",
+        "description": "Synthetic fixture entry, not real reference data.",
+        "attachment": true,
+        "reasoning": true,
+        "reasoning_options": [
+          {"type": "effort", "values": ["low", "high"]}
+        ],
+        "tool_call": true,
+        "structured_output": false,
+        "temperature": true,
+        "release_date": "2026-01-05",
+        "last_updated": "2026-02-01",
+        "modalities": {"input": ["text", "image"], "output": ["text"]},
+        "open_weights": false,
+        "limit": {"context": 200000, "input": 180000, "output": 8192},
+        "status": "deprecated",
+        "type": "chat",
+        "canonical_model_id": "vendor/chat-mini"
+      },
+      "shared-id": {
+        "id": "shared-id",
+        "name": "Alpha Shared ID",
+        "reasoning": false,
+        "tool_call": false,
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 32000, "output": 4096},
+        "cost": {"input": 1, "output": 2},
+        "interleaved": {"field": "reasoning_content"}
+      },
+      "budget-model": {
+        "id": "budget-model",
+        "name": "Budget Model",
+        "reasoning": true,
+        "reasoning_options": [
+          {"type": "budget_tokens", "min": 1024, "max": 63999}
+        ],
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 128000, "output": 16384}
+      },
+      "zero-limit": {
+        "id": "zero-limit",
+        "name": "Explicit Zero Limit",
+        "reasoning": false,
+        "modalities": {"input": [], "output": ["text"]},
+        "limit": {"context": 0, "output": 0}
+      },
+      "plain": {
+        "id": "plain",
+        "name": "Minimal Entry",
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 1000, "output": 100}
+      },
+      "ignored-fields": {
+        "id": "ignored-fields",
+        "name": "Entry With Extra Fields",
+        "attachment": false,
+        "parallel_tool_calls": true,
+        "streaming": true,
+        "endpoints": ["/v1/chat/completions"],
+        "modalities": {"input": ["text"], "output": ["text"]},
+        "limit": {"context": 64000, "output": 2048},
+        "experimental": {"modes": {"fast": {"cost": {"input": 8}}}},
+        "provider": {"npm": "@ai-sdk/openai", "shape": "responses"}
+      }
+    }
+  },
+  "beta": {
+    "id": "beta",
+    "name": "Beta Fixture Gateway",
+    "env": [],
+    "npm": "@ai-sdk/anthropic",
+    "doc": "https://example.invalid/beta",
+    "models": {
+      "shared-id": {
+        "id": "shared-id",
+        "name": "Beta Shared ID",
+        "reasoning": true,
+        "tool_call": true,
+        "modalities": {"input": ["text", "image", "pdf"], "output": ["text"]},
+        "limit": {"context": 200000, "output": 64000}
+      }
+    }
+  }
+}

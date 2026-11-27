@@ -1,0 +1,161 @@
+diff --git a/internal/pluginhost/auth_callbacks.go b/internal/pluginhost/auth_callbacks.go
+index 725aede..6ef38a3 100644
+--- a/internal/pluginhost/auth_callbacks.go
++++ b/internal/pluginhost/auth_callbacks.go
+@@ -150,7 +150,7 @@ func (h *Host) callHostAuthModels(ctx context.Context, request []byte) ([]byte,
+ 			return nil, errGet
+ 		}
+ 		return marshalRPCResult(pluginapi.HostAuthModelsResponse{
+-			Credentials: []pluginapi.HostAuthModels{buildHostAuthModels(auth, reg)},
++			Credentials: []pluginapi.HostAuthModels{buildHostAuthModels(auth, reg, req.IncludeAuthKind)},
+ 		})
+ 	}
+ 	manager := h.currentAuthManager()
+@@ -165,7 +165,7 @@ func (h *Host) callHostAuthModels(ctx context.Context, request []byte) ([]byte,
+ 		if auth == nil {
+ 			continue
+ 		}
+-		credentials = append(credentials, buildHostAuthModels(auth, reg))
++		credentials = append(credentials, buildHostAuthModels(auth, reg, req.IncludeAuthKind))
+ 	}
+ 	sort.Slice(credentials, func(i, j int) bool {
+ 		leftID := strings.ToLower(credentials[i].ID)
+@@ -183,7 +183,7 @@ func (h *Host) callHostAuthModels(ctx context.Context, request []byte) ([]byte,
+ 	})
+ }
+ 
+-func buildHostAuthModels(auth *coreauth.Auth, reg *registry.ModelRegistry) pluginapi.HostAuthModels {
++func buildHostAuthModels(auth *coreauth.Auth, reg *registry.ModelRegistry, includeAuthKind bool) pluginapi.HostAuthModels {
+ 	auth.EnsureIndex()
+ 	var regModels []*registry.ModelInfo
+ 	if reg != nil && strings.TrimSpace(auth.ID) != "" {
+@@ -198,12 +198,16 @@ func buildHostAuthModels(auth *coreauth.Auth, reg *registry.ModelRegistry) plugi
+ 			models = append(models, id)
+ 		}
+ 	}
+-	return pluginapi.HostAuthModels{
++	result := pluginapi.HostAuthModels{
+ 		ID:        auth.ID,
+ 		AuthIndex: auth.Index,
+ 		Provider:  strings.TrimSpace(auth.Provider),
+ 		Models:    models,
+ 	}
++	if includeAuthKind {
++		result.AuthKind = auth.AuthKind()
++	}
++	return result
+ }
+ 
+ func (h *Host) listAuthFiles() ([]pluginapi.HostAuthFileEntry, error) {
+diff --git a/sdk/pluginapi/types.go b/sdk/pluginapi/types.go
+index ae3dc1a..5e86300 100644
+--- a/sdk/pluginapi/types.go
++++ b/sdk/pluginapi/types.go
+@@ -1134,6 +1134,8 @@ type HostAuthSaveResponse struct {
+ type HostAuthModelsRequest struct {
+ 	// AuthIndex identifies the credential index; empty requests all credentials.
+ 	AuthIndex string `json:"auth_index,omitempty"`
++	// IncludeAuthKind opts in to the host's non-secret credential classification.
++	IncludeAuthKind bool `json:"include_auth_kind,omitempty"`
+ }
+ 
+ // HostAuthModelsResponse returns the models registered for each matching credential.
+@@ -1150,6 +1152,8 @@ type HostAuthModels struct {
+ 	AuthIndex string `json:"auth_index"`
+ 	// Provider is the credential provider key.
+ 	Provider string `json:"provider"`
++	// AuthKind is the non-secret credential type, when known to the host.
++	AuthKind string `json:"auth_kind,omitempty"`
+ 	// Models lists the model identifiers registered for this credential in the global registry.
+ 	Models []string `json:"models"`
+ }
+diff --git a/internal/pluginhost/auth_kind_isolated_test.go b/internal/pluginhost/auth_kind_isolated_test.go
+new file mode 100644
+index 0000000..e5da3e1
+--- /dev/null
++++ b/internal/pluginhost/auth_kind_isolated_test.go
+@@ -0,0 +1,84 @@
++package pluginhost
++
++import (
++	"context"
++	"strings"
++	"testing"
++
++	"github.com/MoeForge/moego/json"
++	coreauth "github.com/router-for-me/CLIProxyAPI/v8/sdk/cliproxy/auth"
++	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginabi"
++	"github.com/router-for-me/CLIProxyAPI/v8/sdk/pluginapi"
++)
++
++func TestIsolatedHostAuthModelsOptInWireCompatibility(t *testing.T) {
++	manager := coreauth.NewManager(nil, nil, nil)
++	registered, err := manager.Register(coreauth.WithSkipPersist(context.Background()), &coreauth.Auth{
++		ID: "fixture-id", Provider: "fixture", Attributes: map[string]string{"api_key": "fixture-secret-api"},
++	})
++	if err != nil {
++		t.Fatal(err)
++	}
++	host := New()
++	host.SetAuthManager(manager)
++	for _, tc := range []struct {
++		name, request string
++		wantKind      string
++	}{
++		{"legacy", `{}`, ""},
++		{"all opted in", `{"include_auth_kind":true}`, "apikey"},
++		{"filtered opted in", `{"include_auth_kind":true,"auth_index":"` + registered.Index + `"}`, "apikey"},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			raw, err := host.callFromPlugin(context.Background(), pluginabi.MethodHostAuthModels, []byte(tc.request))
++			if err != nil || strings.Contains(string(raw), "fixture-secret") {
++				t.Fatal("callback failed or disclosed credential material")
++			}
++			response, err := decodeRPCEnvelope[pluginapi.HostAuthModelsResponse](raw)
++			if err != nil || len(response.Credentials) != 1 || response.Credentials[0].AuthKind != tc.wantKind {
++				t.Fatalf("unexpected auth-kind response: %v", err)
++			}
++			if tc.wantKind == "" && strings.Contains(string(raw), `"auth_kind"`) {
++				t.Fatal("legacy response unexpectedly changed")
++			}
++		})
++	}
++}
++
++func TestIsolatedHostAuthModelsIncludesOnlyNonsecretAuthKind(t *testing.T) {
++	for _, tc := range []struct {
++		name string
++		auth *coreauth.Auth
++		want string
++	}{
++		{"api key", &coreauth.Auth{ID: "fixture-api", Provider: "fixture", Attributes: map[string]string{"api_key": "fixture-secret-api"}}, "apikey"},
++		{"oauth", &coreauth.Auth{ID: "fixture-oauth", Provider: "codex", Metadata: map[string]any{"access_token": "fixture-secret-oauth"}}, "oauth"},
++		{"api attribute with email", &coreauth.Auth{ID: "fixture-mixed", Attributes: map[string]string{"api_key": "fixture-secret-api"}, Metadata: map[string]any{"email": "fixture@example.invalid"}}, "apikey"},
++		{"metadata-only key", &coreauth.Auth{ID: "fixture-metadata", Metadata: map[string]any{"api_key": "fixture-secret-api"}}, ""},
++		{"metadata key with email uses core inference", &coreauth.Auth{ID: "fixture-inferred", Metadata: map[string]any{"api_key": "fixture-secret-api", "email": "fixture@example.invalid"}}, "oauth"},
++		{"siwc takes core precedence", &coreauth.Auth{ID: "fixture-siwc", Attributes: map[string]string{"api_key": "fixture-secret-api", "use_siwc": "true"}}, "oauth"},
++		{"unknown", &coreauth.Auth{ID: "fixture-unknown", Provider: "fixture"}, ""},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			legacy := buildHostAuthModels(tc.auth, nil, false)
++			oldWire, err := json.Marshal(legacy)
++			if err != nil || strings.Contains(string(oldWire), `"auth_kind"`) {
++				t.Fatal("legacy request unexpectedly received auth_kind")
++			}
++			got := buildHostAuthModels(tc.auth, nil, true)
++			if got.AuthKind != tc.want {
++				t.Fatalf("auth kind = %q, want %q", got.AuthKind, tc.want)
++			}
++			raw, err := json.Marshal(got)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if strings.Contains(string(raw), "fixture-secret") {
++				t.Fatal("credential material appeared in host response")
++			}
++			if (tc.want == "") == strings.Contains(string(raw), `"auth_kind"`) {
++				t.Fatal("unexpected auth_kind presence")
++			}
++		})
++	}
++}

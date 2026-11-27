@@ -1,0 +1,43 @@
+# CPA Model Inspector
+
+Natives Go-Plugin (CLIProxyAPI C-ABI 1, `c-shared` DLL) für EasyCLIProxyAPI. Ziel: Modelle aus allen API-Key- und OAuth-Verbindungen inventarisieren, mit Herstellerdaten (models.dev, Hersteller-APIs, Model Cards) abgleichen und korrekte Metadaten sicher in die Core-Konfiguration einpflegen.
+
+Antworten und Doku auf Deutsch. Code, Bezeichner und Commit-Messages auf Englisch.
+
+## Harte Regeln
+
+- **Die produktive EasyCLIProxyAPI-/Core-Instanz niemals anfassen**: keine Prozesse beenden oder neu starten, keine Konfiguration, Auth-Dateien oder Plugins dort ändern, die DLL dort nicht laden. Integrationstests nur über `scripts/test-isolated-core.ps1` mit synthetischen Credentials.
+- `managementkey.txt` und sonstige Schlüssel/Tokens nie lesen, ausgeben oder committen. Keine Secrets in Logs, UI, Cache, Tests oder Fixtures.
+- Keine Inference-/kostenpflichtigen LLM-Aufrufe im regulären Plugin-Betrieb.
+- Keine erfundenen Endpunkte oder Modellwerte. Unbekannte Werte bleiben `unknown`, Quellen (Provenienz) werden immer mitgeführt.
+- Schreibpfad (`internal/safepatch`) bleibt fail-closed, bis Writer-Koordination (u. a. mit Model Meta Sync), Backup, Revisionsbindung und Reload-Nachweis implementiert und getestet sind. Blocker: `RECON.md`.
+- Native Plugins laufen im Core-Prozess: keine Panics über die ABI-Grenze, keine unkontrollierten Goroutines, sauberer Shutdown.
+
+## Struktur
+
+- `cmd/model-inspector/` – C-ABI-Einstieg (`main.go`), Windows-ABI-Tests
+- `internal/hostplugin/` – Plugin-Logik, Management-Routen, eingebettete UI (`resource.html/js/css`), models.dev-Abruf (`reference.go`)
+- `internal/catalog/` – normalisiertes Metadatenmodell mit Provenienz, Vergleich/Empfehlung
+- `internal/reference/` – Parser für models.dev-Katalog
+- `internal/transport/` – begrenzter, SSRF-sicherer HTTP-Abruf (Header/Proxy)
+- `internal/safepatch/` – fail-closed Änderungsgerüst (Preview/Backup/Rollback, nur Fixtures)
+- `patches/` – optionaler Test-Core-Patch (`auth_kind`); `*.pre-optin.patch` ist historisch, nicht verwenden
+- `build/` (gitignored, ~4 GB) – isolierter Core-Checkout, Test-Core-EXE, Caches. `build/go.mod` muss erhalten bleiben, sonst erfasst `go test ./...` diese Dateien.
+
+## Befehle
+
+```powershell
+go test -count=1 ./...
+go test -race -count=1 ./...
+go vet ./...
+node internal/hostplugin/resource_test.js
+pwsh -NoProfile -File scripts/build.ps1 -OutputDirectory 'dist/<neuer-ordner>'   # Tests + DLL; überschreibt keine vorhandenen Ausgaben
+```
+
+Live-Test gegen models.dev nur auf Wunsch: `$env:INSPECTOR_LIVE_REFERENCE='1'` + `go test -count=1 -run '^TestLiveReferenceCatalog$' ./internal/hostplugin`.
+
+Die DLL muss `model-inspector-v0.1.0.dll` heißen (der Core leitet daraus die Plugin-ID ab).
+
+## Doku
+
+`TEST_REPORT.md` (Abnahmekriterien A01–A20) und `CHANGELOG.md` bei relevanten Änderungen aktualisieren. Nur belegte Ergebnisse eintragen, knapp formulieren. Hintergrund: `RECON.md`, `ARCHITECTURE.md`, ursprünglicher Auftrag in `CPA_Model_Inspector_Arbeitsanforderung.md`.
