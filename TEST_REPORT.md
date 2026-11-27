@@ -18,6 +18,37 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
   - Opt-in-Live-Test bestanden: Alle 12 Erstanbieter-IDs existieren im aktuellen Katalog, `claude`/`claude-opus-5-5` ergibt einen exakten Treffer bei `anthropic`.
   - Eingebauter Browser gegen den Fixture-Server: Inventar-, Referenz- und Abgleichsrouten liefen durch den echten Plugin-Code, mit synthetischen Host-Daten und dem synthetischen Katalog. Automatischer Katalogabruf, Zeilen per echtem Mausklick aufklappen, Match-Filter und Katalog neu laden funktionierten. Keine Konsolenfehler.
   - Build `dist/match-v1` und `scripts/test-isolated-core.ps1` mit dem Opt-in-Test-Core bestanden (Exit 0). `/matches` ist über den echten Core-Router unauthentifiziert abgelehnt und authentifiziert 200. Ohne Katalog sind alle 22 Paare `not_found`, und die Antwort enthält keine synthetischen Secrets. Der Abgleich gegen den echten Katalog wurde im Core nicht ausgeführt, weil der Test-Core keine Internetverbindung herstellen soll.
+- **Geprüfter Schreibweg (27. November 2026):**
+  - `go test -race -count=1 ./...` und `go vet ./...` bestanden.
+  - Neue Tests in `internal/configpatch`:
+    - Nur gewählte Pfade ändern sich, Keys und unbekannte Felder bleiben unverändert.
+    - Abgelehnt werden: Ziele, die durch Groß-/Kleinschreibung kollidieren, doppelte Modelle, OAuth-Alias-Vorrang, ungültige Werte und Felder.
+    - Ein zweiter Lauf ist idempotent, Undo stellt exakt wieder her, Vorbedingungen und Größenlimits greifen.
+    - Die Gegenprüfung erkennt Änderungen an Keys, Modellen und nicht gewählten Feldern.
+    - Vorschlagsregeln: missing/differs/equal/unavailable, Allowlists für Modalitäten und Level, keine Umrechnung von Budgets.
+  - `internal/hostplugin/plan_test.go`: Vorschläge nur aus dem eigenen Katalog bei exaktem Treffer. Sie enthalten keine Keys, auch Fehlerantworten nicht. Große Ganzzahlen bleiben im Kandidaten-String exakt.
+  - `node internal/hostplugin/resource_test.js` bestanden:
+    - Meta-Sync-Sperre, auch wenn die Plugin-Liste nicht lesbar ist.
+    - Die Vorschau schreibt nichts.
+    - `If-Match` und ein bytegenauer Kandidat werden gesendet, danach wird gegengelesen.
+    - Undo mit Vorbedingung; ein 412 bricht ab.
+    - Zwei Abschnitte mit verkettetem ETag; abweichende Vorschau-ETags brechen ab.
+    - Die Sammelvormerkung über beide Abschnittsarten funktioniert, und kein Key erscheint im DOM.
+  - **Eingebauter Browser gegen den Fixture-Server** (echter Plugin-Code, simulierte Config-API mit ETag/412), alles per echten Klicks:
+    - Prüfen, vormerken (fehlende Werte vorausgewählt, abweichender Anzeigename nur per Opt-in), Vorschau.
+    - Simulierte fremde Änderung → „nicht geschrieben“.
+    - Erneute Vorschau und Übernehmen von 9 Werten in zwei Abschnitten, alle „read back“.
+    - Undo per Vorschau und Übernehmen.
+    - Dabei wurde ein Fehler gefunden und behoben: Der zweite Abschnitt scheiterte mit dem alten, dateiweiten ETag.
+  - **Isolierter Test-Core** (`dist/apply-v1`, `scripts/test-isolated-core.ps1`, Exit 0):
+    - Abschnitt lesen → `/plan` → `PUT` mit `If-Match` → 200, Gegenlesen.
+    - Die zweite Gruppe und beide synthetischen Keys bleiben unverändert, der ETag ändert sich.
+    - Ein veralteter ETag ergibt 412.
+    - Laufzeitwirkung: `inputTokenLimit` 123456 in `/v1beta/models`.
+    - Undo: Der Abschnitt ist danach gleich dem Original.
+    - OAuth: `oauth.settings.codex` neu angelegt, Laufzeitwirkung 777777 sichtbar, Undo ergibt leere Settings.
+    - Belegt: Kommentare in der ersetzten Liste gehen verloren.
+    - Nicht gegen die produktive Instanz ausgeführt.
 - Seit 27. November 2026 ist das Projekt ein Git-Repository. Davor gab es im Projektwurzelverzeichnis kein Git-Repository und daher kein `git diff --check`. Für den separaten Core-Quellbaum war `git diff --check` erfolgreich. Die CI-Konfiguration wurde nicht auf einem CI-Server ausgeführt.
 
 ## Abnahmekriterien A01–A20
@@ -33,13 +64,13 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
 | A07 | Teilweise | Pro Modell zeigt die Detailansicht automatisch die models.dev-Werte des zugeordneten Erstanbieter-Eintrags mit Quelle, Abrufzeit, SHA-256 und Zuordnungsregel. Aufklappen per echtem Mausklick ist im Browser nachgewiesen. Die fünfsichtige Gegenüberstellung mit lokalen, Default- und Accountwerten fehlt weiterhin. |
 | A08 | Teilweise | Context-, Input- und Output-Limit bleiben auch im automatischen Abgleich getrennt, fehlende Werte werden als unknown angezeigt. Reale lokale Defaults sind nicht angeschlossen. |
 | A09 | Teilweise | Der automatische Abgleich führt nichts zusammen: Mehrere Erstanbieter mit derselben ID ergeben ambiguous ohne Auswahl, Präfix-, Suffix- und Drittanbieter-Treffer bleiben Vorschläge, getestet in `internal/matching`. Die Auflösung von Routing-Aliassen zum Upstream fehlt. |
-| A10 | Offen | API-Key-Apply, Reload und Prüfung effektiver Werte nicht implementiert. |
-| A11 | Offen | OAuth-Apply und anschließende Verifikation nicht implementiert; keine ungesicherten Schreiboperationen aktiviert. |
-| A12 | Teilweise | Safepatch-Fixtures testen Preview ohne Byteänderung und Auswahlprüfung. Kein produktiver Codec/Guard. |
-| A13 | Teilweise | Safepatch-Fixtures testen Backup, Konflikte, Validierung und Rollback; nicht mit Core, realen Windows-ACLs oder produktivem Codec. |
+| A10 | Erfüllt im Test-Core | OpenAI-kompatibles `max-context-length` wird nach Vorschau und Bestätigung mit `If-Match` geschrieben, gegengelesen und nach dem Reload in `/v1beta/models` als wirksam beobachtet. In der produktiven Installation nicht ausgeführt. Dort prüft die Seite nur gespeicherte Werte. |
+| A11 | Erfüllt im Test-Core | `oauth.settings.<channel>` `max-context-length` wird geschrieben, gegengelesen und als wirksam beobachtet. Andere OAuth-Felder bietet das Core-Schema nicht an. Das Output-Limit ist mit Begründung read-only. |
+| A12 | Erfüllt | Vorschläge und Vorschau schreiben nichts. Übernommen werden nur ausgewählte, zulässige Felder. Die semantische Gegenprüfung lehnt jede andere Änderung ab (Go- und JS-Tests, Klicktest). |
+| A13 | Teilweise | Konfliktprüfung (412), semantischer Diff, Validierung und Undo sind automatisiert getestet, auch im Test-Core. Ein bytegenaues Backup gibt es über die API nicht. Angeboten wird der Download der projizierten `config.yaml`-Sicht. `internal/safepatch` ist überholt. |
 | A14 | Teilweise | Tests prüfen Secret-Sentinel, erlaubte Callback-Felder und statische Ressource; kein vollständiger Live-Nachweis sämtlicher Datenpfade. Freie Modell-/Providernamen können selbst vertrauliche Informationen enthalten. |
 | A15 | Teilweise | CSP, Text-Rendering, Redirect- und SSRF-Grenzen sind isoliert getestet; die Statusroute lieferte im Test-Core unauthentifiziert 401 und authentifiziert 200. CSRF und realer Desktop-WebView sind nicht end-to-end nachgewiesen. |
-| A16 | Offen | Refresh ist lesend; produktives Apply, Persistenz und Lock-Erhalt fehlen. |
+| A16 | Teilweise | Ein wiederholtes Apply gleicher Werte ergibt einen leeren Diff (getestet, wird auch zum Gegenlesen genutzt). Abweichende manuelle Werte werden nur per Opt-in überschrieben. Es gibt keine Persistenz des Verlaufs und keine expliziten Locks. |
 | A17 | Teilweise | 507 synthetische Modellnamen im Browser angezeigt und durchsuchbar; grobe Einzelmessung oben. Kein Lasttest mit 500 realen, getrennten Modellzugängen oder echtem Core. |
 | A18 | Teilweise | Registry-Refresh und automatischer Abgleich erzeugen keine Inference: Es gibt nur einen öffentlichen Katalogabruf ohne Credentials, höchstens alle 24 Stunden. Weitere Quellen wie Hersteller-APIs sind nicht angebunden. |
 | A19 | Teilweise | Windows-DLL und Prüfsumme lokal gebaut; das Laden im getrennten Core ist nachgewiesen. Store-kompatibles Paket und Installation in der Desktop-GUI fehlen. |
@@ -47,7 +78,7 @@ Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Baustei
 
 ## Sicherheitsstatus
 
-Das Plugin hat keinen produktiven Apply- oder Rollback-Endpunkt. Das Safepatch-Paket verweigert ohne spezifischen Codec und Guard die Verwendung. Keine Aussage dieses Berichts autorisiert die Installation in oder Veränderung der produktiven Core-Instanz. Ein ausreichend isolierter Test-Core mit eigener Konfiguration und synthetischen Credentials ist für weitere Integrationstests erforderlich.
+Das Plugin schreibt die Konfiguration nie selbst. Schreiben kann nur die authentifizierte Plugin-Seite über die Core-Config-API, nach Vorschau und Bestätigung und mit `If-Match`. Solange Model Meta Sync aktiv ist und überschreibt oder sein Zustand nicht prüfbar ist, ist das Schreiben gesperrt. Keine Aussage dieses Berichts autorisiert die Installation in oder Veränderung der produktiven Core-Instanz. Ein ausreichend isolierter Test-Core mit eigener Konfiguration und synthetischen Credentials ist für weitere Integrationstests erforderlich.
 
 ## Übergabe / verbleibende Arbeit
 

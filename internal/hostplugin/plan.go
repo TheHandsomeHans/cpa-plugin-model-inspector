@@ -1,0 +1,173 @@
+package hostplugin
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+
+	"cpa-model-inspector/internal/configpatch"
+	"cpa-model-inspector/internal/matching"
+)
+
+// The plan route computes proposals and verified candidate sections. It never
+// reads or writes the core config itself: the page reads a section with its
+// ETag, asks this route for a candidate and writes it with If-Match. Request
+// bodies can contain plaintext upstream keys; they are neither stored nor
+// logged, and only an "apply" response echoes the candidate section.
+
+const maxPlanBody = configpatch.MaxSectionBytes + 256<<10
+
+type planRequest struct {
+	Action  string               `json:"action"` // propose or apply
+	Kind    configpatch.Kind     `json:"kind"`
+	Section json.RawMessage      `json:"section"`
+	Targets []configpatch.Target `json:"targets"`
+	Changes []configpatch.Change `json:"changes"`
+}
+
+type planTarget struct {
+	Provider    string                 `json:"provider"`
+	ModelID     string                 `json:"model_id"`
+	Path        string                 `json:"path,omitempty"`
+	Error       string                 `json:"error,omitempty"`
+	MatchStatus matching.Status        `json:"match_status"`
+	Reference   *matching.Ref          `json:"reference,omitempty"`
+	OutputLimit any                    `json:"output_limit,omitempty"` // read-only: no core field exists
+	Proposals   []configpatch.Proposal `json:"proposals"`
+}
+
+// Warnings shown in every preview; they describe proven core behavior.
+var planWarnings = map[configpatch.Kind][]string{
+	configpatch.KindOpenAI: {
+		"The core replaces the whole api-keys.openai-compatibility list: comments inside it are lost and its keys are written in alphabetical order.",
+		"On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8.",
+	},
+	configpatch.KindOAuth: {
+		"The core replaces the whole oauth.settings map: comments inside it are lost and its keys are written in alphabetical order.",
+		"On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8.",
+	},
+}
+
+func planError(code int, kind, message string) managementResponse {
+	return jsonResponse(code, map[string]string{"error": kind, "message": message})
+}
+
+func (p *Plugin) planRequest(req managementRequest) managementResponse {
+	media, _, err := mime.ParseMediaType(req.Headers.Get("Content-Type"))
+	if err != nil || media != "application/json" || len(req.Body) == 0 || len(req.Body) > maxPlanBody {
+		return planError(http.StatusBadRequest, "invalid_request", "JSON body required")
+	}
+	var r planRequest
+	dec := json.NewDecoder(bytes.NewReader(req.Body))
+	dec.DisallowUnknownFields()
+	dec.UseNumber()
+	if dec.Decode(&r) != nil || dec.Decode(new(any)) != io.EOF {
+		return planError(http.StatusBadRequest, "invalid_request", "malformed request")
+	}
+	if r.Kind != configpatch.KindOpenAI && r.Kind != configpatch.KindOAuth {
+		return planError(http.StatusBadRequest, "invalid_request", "unknown section kind")
+	}
+	section, err := configpatch.Decode(r.Section)
+	if err != nil {
+		return planError(http.StatusBadRequest, "invalid_section", "section must be the JSON returned by the config API")
+	}
+	switch r.Action {
+	case "propose":
+		if len(r.Changes) != 0 || len(r.Targets) == 0 || len(r.Targets) > 512 {
+			return planError(http.StatusBadRequest, "invalid_request", "1 to 512 targets required")
+		}
+		return jsonResponse(http.StatusOK, p.propose(r.Kind, section, r.Targets))
+	case "apply":
+		if len(r.Targets) != 0 {
+			return planError(http.StatusBadRequest, "invalid_request", "apply takes changes only")
+		}
+		candidate, diff, err := configpatch.Apply(r.Kind, section, r.Changes)
+		switch {
+		case errors.Is(err, configpatch.ErrPrecondition):
+			return planError(http.StatusConflict, "precondition_failed", err.Error())
+		case errors.Is(err, configpatch.ErrNotFound), errors.Is(err, configpatch.ErrAmbiguous):
+			return planError(http.StatusUnprocessableEntity, "target_unresolved", err.Error())
+		case err != nil:
+			return planError(http.StatusUnprocessableEntity, "invalid_change", err.Error())
+		}
+		if diff == nil {
+			diff = []configpatch.DiffEntry{}
+		}
+		// Returned as a JSON string so the page can PUT it byte-exact; parsing
+		// it in JavaScript could round large integers in unrelated fields.
+		encoded, err := json.Marshal(candidate)
+		if err != nil {
+			return planError(http.StatusUnprocessableEntity, "invalid_change", "candidate could not be encoded")
+		}
+		return jsonResponse(http.StatusOK, map[string]any{"section_json": string(encoded), "diff": diff, "warnings": planWarnings[r.Kind]})
+	}
+	return planError(http.StatusBadRequest, "invalid_request", "unknown action")
+}
+
+// propose uses only the plugin's own cached catalog and exact matches; values
+// supplied by the browser are never used as reference evidence.
+func (p *Plugin) propose(kind configpatch.Kind, section any, targets []configpatch.Target) map[string]any {
+	doc, info := p.references.catalog()
+	out := make([]planTarget, 0, len(targets))
+	for _, t := range targets {
+		e := planTarget{Provider: t.Provider, ModelID: t.ModelID, Proposals: []configpatch.Proposal{}}
+		loc, err := configpatch.Resolve(kind, section, t)
+		if err != nil {
+			e.Error = err.Error()
+			out = append(out, e)
+			continue
+		}
+		e.Path = loc.Path
+		m := matching.Match(doc, t.Provider, t.ModelID, p.matchOptions)
+		e.MatchStatus = m.Status
+		ref := configpatch.Reference{}
+		if m.Status == matching.Exact {
+			e.Reference = m.Match
+			if r, err := lookupReference(doc, m.Match.ProviderID, m.Match.ModelID); err == nil {
+				ref = toPatchReference(r)
+				if r.OutputLimit.Present {
+					e.OutputLimit = r.OutputLimit.Value
+				}
+			} else {
+				e.Error = "reference fields unavailable"
+			}
+		}
+		e.Proposals = configpatch.Propose(kind, section, loc, ref)
+		out = append(out, e)
+	}
+	return map[string]any{"catalog": info, "targets": out, "warnings": planWarnings[kind]}
+}
+
+func toPatchReference(r referenceResult) configpatch.Reference {
+	ref := configpatch.Reference{}
+	if r.ContextLimit.Present {
+		v := r.ContextLimit.Value
+		ref.ContextLimit = &v
+	}
+	if r.Name.Present {
+		v := r.Name.Value
+		ref.Name = &v
+	}
+	if r.InputModalities.Present {
+		ref.InputModalities = r.InputModalities.Value
+	}
+	if r.OutputModalities.Present {
+		ref.OutputModalities = r.OutputModalities.Value
+	}
+	if r.Reasoning.Present {
+		v := r.Reasoning.Value
+		ref.Reasoning = &v
+	}
+	if r.ReasoningOptions.Present {
+		for _, o := range r.ReasoningOptions.Value {
+			ref.ReasoningKinds = append(ref.ReasoningKinds, o.Kind)
+		}
+		if len(r.ReasoningOptions.Value) == 1 && r.ReasoningOptions.Value[0].Values.Present {
+			ref.EffortValues = r.ReasoningOptions.Value[0].Values.Value
+		}
+	}
+	return ref
+}

@@ -10,7 +10,8 @@ Antworten und Doku auf Deutsch. Code, Bezeichner und Commit-Messages auf Englisc
 - `managementkey.txt` und sonstige Schlüssel/Tokens nie lesen, ausgeben oder committen. Keine Secrets in Logs, UI, Cache, Tests oder Fixtures.
 - Keine Inference-/kostenpflichtigen LLM-Aufrufe im regulären Plugin-Betrieb.
 - Keine erfundenen Endpunkte oder Modellwerte. Unbekannte Werte bleiben `unknown`, Quellen (Provenienz) werden immer mitgeführt.
-- Schreibpfad (`internal/safepatch`) bleibt fail-closed, bis Writer-Koordination (u. a. mit Model Meta Sync), Backup, Revisionsbindung und Reload-Nachweis implementiert und getestet sind. Blocker: `RECON.md`.
+- Config-Änderungen laufen ausschließlich über die Core-Config-API mit `If-Match`, nach Vorschau und Bestätigung im Browser. Das Plugin selbst liest und schreibt die Config nie direkt (kein Dateizugriff). Logik in `internal/configpatch`, Abläufe und Grenzen in `RECON.md` und `ARCHITECTURE.md`.
+- Config-Abschnitte enthalten API-Keys im Klartext: nie loggen, speichern oder in UI-Text ausgeben. Im Browser nur als Rohtext weiterreichen (kein `JSON.parse` vor dem Zurückschreiben).
 - Native Plugins laufen im Core-Prozess: keine Panics über die ABI-Grenze, keine unkontrollierten Goroutines, sauberer Shutdown.
 
 ## Struktur
@@ -20,7 +21,9 @@ Antworten und Doku auf Deutsch. Code, Bezeichner und Commit-Messages auf Englisc
 - `internal/catalog/` – normalisiertes Metadatenmodell mit Provenienz, Vergleich/Empfehlung
 - `internal/reference/` – Parser für models.dev-Katalog
 - `internal/transport/` – begrenzter, SSRF-sicherer HTTP-Abruf (Header/Proxy)
-- `internal/safepatch/` – fail-closed Änderungsgerüst (Preview/Backup/Rollback, nur Fixtures)
+- `internal/matching/` – Zuordnung Inventar → models.dev (exakte Erstanbieter-ID, sonst Vorschläge)
+- `internal/configpatch/` – Vorschläge, Kandidaten und semantische Gegenprüfung für Config-Abschnitte
+- `internal/safepatch/` – älteres fail-closed Gerüst, durch den Core-eigenen `If-Match`-Weg überholt, ungenutzt
 - `patches/` – optionaler Test-Core-Patch (`auth_kind`); `*.pre-optin.patch` ist historisch, nicht verwenden
 - `build/` (gitignored, ~4 GB) – isolierter Core-Checkout, Test-Core-EXE, Caches. `build/go.mod` muss erhalten bleiben, sonst erfasst `go test ./...` diese Dateien.
 

@@ -1,15 +1,28 @@
 # CPA Model Inspector — Entwicklungsstand
 
-**Noch kein vollständiger MVP und nicht für die produktive Installation freigegeben.** Der aktuelle Stand bietet ein natives, lesendes Registry-Inventar mit einer Plugin-Oberfläche sowie separat getestete Bausteine für Referenzdaten, Metadatenvergleich und eine künftige abgesicherte Konfigurationsänderung. Vollständige OAuth-/API-Key-Abdeckung, Detailvergleich, produktives Apply, Reload-Prüfung und Rollback sind noch nicht nachgewiesen. Die genauen Abnahmelücken stehen in [TEST_REPORT.md](TEST_REPORT.md).
+**Noch kein vollständiger MVP und nicht für die produktive Installation freigegeben.** Der aktuelle Stand bietet ein natives Registry-Inventar mit Plugin-Oberfläche, automatischen models.dev-Abgleich und einen geprüften Schreibweg. Über ihn lassen sich Modell-Metadaten nach Vorschau und Bestätigung in die Core-Konfiguration übernehmen und wieder zurücknehmen, und zwar für OpenAI-kompatible Provider und OAuth-Channels. Getestet ist das gegen einen isolierten Test-Core, nicht gegen die produktive Installation. Vollständige Detailansicht, weitere API-Key-Providertypen und der Test im echten Desktop-WebView fehlen noch. Die genauen Abnahmelücken stehen in [TEST_REPORT.md](TEST_REPORT.md).
 
 ## Was bereits verfügbar ist
 
-- Native CLIProxyAPI-C-ABI-Anbindung (ABI 1, untersuchtes RPC-Schema 10) mit ausschließlich lesenden Managementrouten.
+- Native CLIProxyAPI-C-ABI-Anbindung (ABI 1, untersuchtes RPC-Schema 10) mit Managementrouten, die nie selbst in die Core-Konfiguration schreiben (Schreiben erfolgt nur durch die Seite über die Core-Config-API mit `If-Match`).
 - Inventar von vom Host gemeldeten Credentials und Modell-IDs, getrennt nach Credential und soweit vom Host belegt nach OAuth bzw. API-Key. Pseudonyme gelten nur für die jeweilige Plugin-Lebensdauer. Unbekannte Daten und Vollständigkeit sind entsprechend gekennzeichnet.
 - Statische, in das Plugin eingebettete Oberfläche mit Suche, Provider-/Authentifizierungsfiltern und Credential-Varianten. In EasyCLIProxyAPI 0.3.120 kann sie den vom Host für denselben Ursprung bereitgestellten Management-Key für den authentifizierten lesenden Abruf verwenden. Kein Key wird durch das Plugin gespeichert oder angezeigt. Ein realer Host-WebView-Test steht aus.
 - Automatischer models.dev-Abgleich: Beim Öffnen der Plugin-Seite wird der öffentliche Katalog geladen (höchstens alle 24 Stunden, nur im Speicher gecacht, ohne Zugangsdaten) und jedes Inventarmodell über seine exakte ID bei einem Erstanbieter (u. a. anthropic, openai, google, xai, mistral) gesucht. Nur ein eindeutiger exakter Erstanbieter-Treffer zählt als Treffer. Mehrdeutige IDs sowie IDs ohne Präfix bzw. Suffix oder nur bei Drittanbietern erscheinen als Vorschläge und werden nie automatisch übernommen. Die Modellansicht zeigt Abzeichen, einen Filter und die Referenzwerte samt Quelle.
 - Optionaler, ausdrücklich gestarteter Abruf des öffentlichen models.dev-Katalogs über eine fest vorgegebene HTTPS-Adresse. Ein manuell eingegebenes Provider-/Modellpaar wird ausschließlich exakt zugeordnet; die Anzeige kennzeichnet die Quelle als ergänzende Referenz und fehlende Vergleichswerte als unbekannt. Status und Abbruch sind manuell bedienbar; Provider-Credentials und die eingegebenen IDs werden nicht an models.dev gesendet.
-- Isolierte Komponenten für Feldprovenienz und konservative Empfehlungen sowie ein fail-closed Änderungsgerüst. Diese Komponenten sind nicht gleichbedeutend mit einem vollständigen integrierten Vergleich oder Apply.
+- **Config-Korrekturen** (Abschnitt „Config corrections“ und „Review config values“ im Modelldetail). Vorschläge entstehen nur aus exakten Erstanbieter-Treffern:
+  - OpenAI-kompatibel: `max-context-length`, `display-name`, `input-/output-modalities`, `thinking.levels`.
+  - OAuth: `oauth.settings.<channel>` `max-context-length`.
+  - Fehlende Werte sind vorausgewählt, abweichende nur per Opt-in.
+  - Das Output-Limit bleibt read-only, weil das Core-Schema kein Feld dafür hat.
+
+  Ablauf:
+  1. Die Seite liest den Config-Abschnitt samt ETag über `/v8/management/config/...`.
+  2. Die Plugin-Route `/plan` berechnet den Kandidaten und prüft per semantischer Gegenprüfung, dass sich nichts außer den gewählten Feldern ändert.
+  3. Die Vorschau zeigt alt → neu.
+  4. Nach Bestätigung schreibt die Seite mit `If-Match` und liest gegen.
+
+  Bei einer zwischenzeitlichen Änderung lehnt der Core mit 412 ab. Ein Verlauf mit Undo und JSON-Export sowie ein optionaler Download der Config-Sicht (enthält Keys) sind vorhanden. Das Schreiben ist gesperrt, solange Model Meta Sync aktiv ist und überschreibt, oder solange sein Zustand nicht geprüft werden kann. Das Plugin selbst liest und schreibt die Config nie.
+- Isolierte Komponenten für Feldprovenienz und konservative Empfehlungen. `internal/safepatch` ist durch den Core-eigenen `If-Match`-Schreibweg überholt und wird nicht verwendet.
 
 ![Inventaroberfläche mit synthetischen Testdaten](docs/inventory-fixture.png)
 
@@ -23,7 +36,13 @@ Der Host kann einige Einträge ausblenden und eine Registry-Liste ist weder ein 
 
 Native Plugins laufen im Core-Prozess. Ein fehlerhaftes Plugin kann den Prozess beeinträchtigen. **Nicht in der produktiven Installation laden oder aktivieren.** Die DLL wurde in einem separaten Test-Core-Abbild mit synthetischen Credentials geladen, aber nicht in der laufenden produktiven Core-/GUI-Installation. Ein experimenteller Integrationstest benötigt eine vollständig separate Core-Instanz mit eigenem Verzeichnis, eigenem freien Port, synthetischer Konfiguration und eigenen Test-Credentials. Die produktive Instanz und deren Konfiguration, Schlüssel und Plugins bleiben unverändert.
 
-Es gibt derzeit keinen unterstützten produktiven Schreibpfad, keine Preview-/Apply-/Rollback-Oberfläche und keine produktive Rollback-Historie. Deshalb ist ein vollständiger Safe-Apply-Dry-Run noch nicht verfügbar. Das Safepatch-Testpaket zeigt den vorgesehenen Mechanismus nur mit synthetischen Fixtures. Die lokale Präsenz von Model Meta Sync wurde festgestellt; dessen Aktivierung wurde nicht geprüft und konkurrierende Schreiboperationen wurden nicht freigegeben.
+**Bekannte Grenzen des Schreibwegs:**
+- Der Core ersetzt beim Schreiben die gesamte Liste `api-keys.openai-compatibility` bzw. die Map `oauth.settings`. Kommentare darin gehen verloren (im Test-Core belegt), und die Schlüssel werden alphabetisch sortiert.
+- Jeder Schreibvorgang normalisiert die ganze Datei: YAML-Anker werden aufgelöst, ein altes Layout wird migriert.
+- Die Sicherung ist die vom Core projizierte `config.yaml`-Sicht, keine bytegenaue Kopie der Datei. Rückgängig gemacht wird semantisch über den Verlauf.
+- Der Reload läuft asynchron. Die Seite bestätigt gespeicherte Werte, nicht die Laufzeitwirkung. Die Laufzeitwirkung ist nur im isolierten Test-Core belegt.
+- Model Meta Sync wird erkannt und blockiert, aber nicht koordiniert.
+- Der Verlauf gilt nur für die Sitzung der Seite.
 
 ## Bauen und testen
 

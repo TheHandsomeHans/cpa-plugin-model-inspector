@@ -27,6 +27,20 @@
 <p id="result-count" aria-live="polite"></p><div id="results"></div><button id="more" type="button" hidden>Show more</button>
 <p class="hint">In Models view, credentials with no reported models are not shown. Use Credentials view to inspect known-empty, partial or unknown model lists. Expand a row for its variants and models.dev values. The match filter applies to Models view.</p>
 </section>
+<section aria-labelledby="changes-title" class="notice">
+<h2 id="changes-title">Config corrections</h2>
+<p>Values are proposed only from <strong>exact</strong> models.dev matches, for OpenAI-compatible providers (context length, display name, modalities, thinking levels) and OAuth channels (context length). Missing values are preselected; configured values that differ are changed only if you tick them. The core config has no field for an output limit, so it stays read-only.</p>
+<p>Nothing is written before you confirm a preview. Changes go through the core config API with <code>If-Match</code>: if the config changed in the meantime, the write is rejected and you preview again. The core reloads asynchronously; the page verifies the saved values, not the runtime effect.</p>
+<div class="actions"><button id="queue-missing" type="button">Queue missing values for listed models</button> <button id="preview" type="button">Preview pending changes</button> <button id="clear-pending" type="button">Clear pending changes</button></div>
+<p id="pending-status" role="status" aria-live="polite">No pending changes.</p>
+<ul id="pending"></ul>
+<div id="preview-result"></div>
+<div class="actions"><button id="apply" type="button" disabled>Apply previewed changes</button> <button id="backup" type="button">Download config backup (contains keys)</button></div>
+<p id="apply-status" role="status" aria-live="polite"></p>
+<h3>Changes in this session</h3>
+<ul id="history"></ul>
+<button id="export-history" type="button">Export history (JSON)</button>
+</section>
 </main>
 <script>/* EMBEDDED_SCRIPT */</script>
 </body>

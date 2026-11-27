@@ -10,6 +10,8 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -34,7 +36,7 @@ func TestVisualFixture(t *testing.T) {
 	}
 	hostModels, _ := json.Marshal(map[string]any{"credentials": []any{
 		map[string]any{"id": "fixture-oauth-1", "auth_index": "fixture-1", "provider": "example-oauth", "auth_kind": "oauth", "models": models},
-		map[string]any{"id": "fixture-api-1", "auth_index": "fixture-2", "provider": "example-api", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model"}},
+		map[string]any{"id": "fixture-api-1", "auth_index": "fixture-2", "provider": "openai-compatible-example", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model"}},
 	}})
 	p, err := New(func(method string, _ []byte) (json.RawMessage, error) {
 		switch method {
@@ -58,7 +60,15 @@ func TestVisualFixture(t *testing.T) {
 		}
 		return reference.Parse(bytes.NewReader(catalog), reference.ParseOptions{RetrievedAt: time.Now().UTC()})
 	}
-	p.matchOptions = matching.Options{FirstParty: []string{"alpha", "beta"}, ProviderHints: map[string][]string{"example-api": {"alpha"}}, Suffixes: []string{"-thinking"}}
+	p.matchOptions = matching.Options{FirstParty: []string{"alpha", "beta"}, ProviderHints: map[string][]string{"openai-compatible-example": {"alpha"}}, Suffixes: []string{"-thinking"}}
+
+	// Simulated core config API: sections with ETag, PUT only with matching If-Match.
+	var cfgMu sync.Mutex
+	sections := map[string][]byte{
+		"api-keys/openai-compatibility": []byte(`[{"name":"example","keys":[{"api-key":"synthetic-visual-key"}],"models":[{"name":"chat-mini","display-name":"Old Name"},{"name":"budget-model"}]}]`),
+	}
+	revision := 1
+	etag := func() string { return fmt.Sprintf("\"fixture-rev-%d\"", revision) }
 
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -99,9 +109,61 @@ func TestVisualFixture(t *testing.T) {
 		}
 		write(w, e.Result)
 	}
-	for _, path := range []string{InventoryPath, ReferencePath, MatchesPath} {
+	for _, path := range []string{InventoryPath, ReferencePath, MatchesPath, PlanPath} {
 		mux.HandleFunc(path, management)
 	}
+	mux.HandleFunc("/v8/management/plugins", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"plugins_enabled":true,"plugins":[{"id":"model-inspector","enabled":true,"registered":true}]}`)
+	})
+	mux.HandleFunc("/v8/management/config/", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		path := strings.TrimPrefix(r.URL.Path, "/v8/management/config/")
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		w.Header().Set("Cache-Control", "no-store")
+		switch {
+		case r.Method == http.MethodGet && path == "config-version":
+			w.Header().Set("ETag", etag())
+			fmt.Fprint(w, "8")
+		case r.Method == http.MethodGet:
+			body, ok := sections[path]
+			if !ok {
+				http.Error(w, `{"error":"not_found"}`, http.StatusNotFound)
+				return
+			}
+			w.Header().Set("ETag", etag())
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(body)
+		case r.Method == http.MethodPut && (path == "api-keys/openai-compatibility" || path == "oauth/settings"):
+			if r.Header.Get("If-Match") != etag() {
+				w.Header().Set("ETag", etag())
+				http.Error(w, `{"error":"precondition_failed"}`, http.StatusPreconditionFailed)
+				return
+			}
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+			if !json.Valid(body) {
+				http.Error(w, `{"error":"invalid_json"}`, http.StatusBadRequest)
+				return
+			}
+			sections[path] = body
+			revision++
+			w.Header().Set("ETag", etag())
+			fmt.Fprint(w, `{"status":"ok"}`)
+		default:
+			http.Error(w, "unsupported", http.StatusMethodNotAllowed)
+		}
+	})
+	// Simulates another writer changing the file (the next PUT gets 412).
+	mux.HandleFunc("/fixture-bump", func(w http.ResponseWriter, _ *http.Request) {
+		cfgMu.Lock()
+		revision++
+		cfgMu.Unlock()
+		fmt.Fprint(w, "Config revision bumped.")
+	})
 	mux.HandleFunc("/fixture-done", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, "Fixture finished.")
 		select {

@@ -14,6 +14,18 @@ Der models.dev-Abruf läuft über ein festes HTTPS-Ziel. Er wird beim Öffnen de
 
 `internal/transport` ruft nur eine von vertrauenswürdigem Code vorgegebene exakte Katalog-URL lesend ab. Configured Headers und Proxy werden berücksichtigt; Cross-Origin-Redirects und URL-Benutzerdaten im Provider-Endpunkt sind untersagt, HTTP-Ergebnisse und Größe begrenzt. Keine API darf aus Nutzereingaben einen beliebigen Request-Proxy machen. Katalogantworten sind untrusted und dürfen weder HTML ausführen noch neue Ziele für credentialführende Requests bestimmen.
 
+**Schreibweg:** Das Plugin liest und schreibt die Core-Konfiguration nie selbst. Es gibt keinen `host.config.*`-Callback, und `host.http.do` würde Header protokollieren. Der Ablauf:
+
+1. Die Plugin-Seite liest einen Abschnitt (`api-keys/openai-compatibility` oder `oauth/settings`) als **Rohtext** samt ETag. Würde sie ihn als JSON parsen, könnten große Ganzzahlen fremder Felder gerundet werden.
+2. Sie schickt den Abschnitt an `POST /v0/management/model-inspector/plan`.
+3. `internal/configpatch` löst das Ziel exakt auf, leitet Vorschläge nur aus dem Plugin-eigenen Katalog und exakten Treffern ab und berechnet den Kandidaten.
+4. Eine semantische Gegenprüfung entfernt die gewählten Felder aus Original und Kandidat und verlangt anschließend Gleichheit.
+5. Der Kandidat geht als exakter JSON-String (`section_json`) zurück.
+6. Die Seite schreibt mit `PUT` und `If-Match`. Der ETag gilt für die ganze Datei, deshalb wird bei mehreren Abschnitten der ETag des vorigen Schreibvorgangs als `If-Match` des nächsten verwendet.
+7. Anschließend liest die Seite gegen: Ein erneutes `/plan` mit denselben Werten muss einen leeren Diff ergeben.
+
+Undo ist eine normale Änderung mit Vorbedingung. Das Plugin speichert und protokolliert keine Abschnitte. Keys erscheinen nur im Kandidaten-String an denselben authentifizierten Aufrufer.
+
 `internal/safepatch` ist ein isoliertes Framework für einen zukünftigen, versionsspezifischen Änderungspfad. Es ist standardmäßig nicht benutzbar: Ein vertrauenswürdiger Codec muss ein gültiges Dokument und den vollständigen semantischen Diff nachweisen, ein Guard muss die Koordination aller Writer und private Backups einschließlich Windows-ACL garantieren. Ohne beides werden Vorschau und Apply nicht als produktionsfähig angeboten. Ein Hash-Check allein bietet keine atomare Compare-and-Swap-Operation gegen unkoordinierte externe Writer. Echte Reload-/Gesundheitsprüfung und persistente Rollback-Historie sind damit nicht implementiert.
 
 ## Vertrauensgrenzen

@@ -90,6 +90,7 @@ type referenceResult struct {
 	Caveat           string                                          `json:"caveat"`
 	ProviderID       string                                          `json:"provider_id"`
 	ModelID          string                                          `json:"model_id"`
+	Name             reference.Optional[string]                      `json:"name"`
 	ContextLimit     reference.Optional[int64]                       `json:"context_limit"`
 	InputLimit       reference.Optional[int64]                       `json:"input_limit"`
 	OutputLimit      reference.Optional[int64]                       `json:"output_limit"`
@@ -377,6 +378,7 @@ func lookupReference(doc *reference.Document, providerID, modelID string) (refer
 		return referenceResult{}, errors.New("reference fields exceed display limits")
 	}
 	return referenceResult{Source: doc.Source(), Caveat: reference.ReferenceCaveat, ProviderID: model.ProviderID, ModelID: model.ID,
+		Name:         model.Name,
 		ContextLimit: model.ContextLimit, InputLimit: model.InputLimit, OutputLimit: model.OutputLimit,
 		Attachment: model.Attachment, Reasoning: model.Reasoning, ToolCall: model.ToolCall,
 		StructuredOutput: model.StructuredOutput, Temperature: model.Temperature,
@@ -399,7 +401,7 @@ func safeReferenceModel(m reference.Model) bool {
 		}
 		return true
 	}
-	if !safeList(m.InputModalities) || !safeList(m.OutputModalities) {
+	if !safeList(m.InputModalities) || !safeList(m.OutputModalities) || (m.Name.Present && len(m.Name.Value) > 256) {
 		return false
 	}
 	if m.ReasoningOptions.Present {

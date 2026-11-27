@@ -31,6 +31,7 @@ $core = Join-Path $root 'isolated-core.exe'
 $random = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant()
 $password = 'test-only-' + $random
 $syntheticApiKey = 'synthetic-api-key-' + $random
+$syntheticApiKey2 = 'synthetic-api-key-two-' + $random
 $syntheticOAuthA = 'synthetic-oauth-access-a-' + $random
 $syntheticOAuthB = 'synthetic-oauth-access-b-' + $random
 $utf8 = [Text.UTF8Encoding]::new($false)
@@ -42,6 +43,12 @@ foreach ($account in @(@('a', $syntheticOAuthA, 'free'), @('b', $syntheticOAuthB
 $denyListener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 $denyListener.Start()
 $denyPort = ([Net.IPEndPoint]$denyListener.LocalEndpoint).Port
+# Close every sink connection at once, so background fetches of the core fail
+# immediately instead of waiting for their timeouts (which stalls config reloads).
+$denyJob = Start-ThreadJob -ArgumentList $denyListener -ScriptBlock {
+    param($sink)
+    try { while ($true) { $client = $sink.AcceptTcpClient(); $client.Client.LingerState = [Net.Sockets.LingerOption]::new($true, 0); $client.Close() } } catch { }
+}
 $denyUrl = 'http://127.0.0.1:' + $denyPort
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 try { $listener.Start(); $port = ([Net.IPEndPoint]$listener.LocalEndpoint).Port } finally { $listener.Stop() }
@@ -84,6 +91,14 @@ api-keys:
       models:
         - name: 'synthetic-model'
           alias: 'synthetic-alias'
+    # Second group: must stay unchanged by every write.
+    - name: 'untouched-provider'
+      base-url: '$denyUrl/v1'
+      keys:
+        - api-key: '$syntheticApiKey2'
+      models:
+        - name: 'untouched-model'
+          max-context-length: 4242
 "@
 $configPath = Join-Path $root 'config.yaml'
 [IO.File]::WriteAllText($configPath, $config, $utf8)
@@ -99,6 +114,9 @@ function Read-AsciiLine([IO.Stream] $stream) {
     throw 'HTTP header exceeds limit.'
 }
 function Invoke-FixtureGet([int] $listenPort, [int] $pidOwner, [string] $path, [string] $key) {
+    return Invoke-FixtureRequest $listenPort $pidOwner 'GET' $path $key $null @{}
+}
+function Invoke-FixtureRequest([int] $listenPort, [int] $pidOwner, [string] $method, [string] $path, [string] $key, [string] $requestBody, [hashtable] $extraHeaders) {
     $tcp = [Net.Sockets.TcpClient]::new()
     try {
         $connect = $tcp.ConnectAsync([Net.IPAddress]::Loopback, $listenPort)
@@ -110,12 +128,20 @@ function Invoke-FixtureGet([int] $listenPort, [int] $pidOwner, [string] $path, [
         $tcp.ReceiveTimeout = 5000; $tcp.SendTimeout = 5000
         $stream = $tcp.GetStream()
         $header = if ($key) { "Authorization: Bearer $key`r`n" } else { '' }
-        $wire = [Text.Encoding]::ASCII.GetBytes("GET $path HTTP/1.0`r`nHost: 127.0.0.1`r`n${header}Connection: close`r`n`r`n")
+        foreach ($name in $extraHeaders.Keys) { $header += "${name}: $($extraHeaders[$name])`r`n" }
+        $payload = if ($null -ne $requestBody) { [Text.Encoding]::UTF8.GetBytes($requestBody) } else { [byte[]]::new(0) }
+        if ($null -ne $requestBody) { $header += "Content-Length: $($payload.Length)`r`n" }
+        $wire = [Text.Encoding]::ASCII.GetBytes("$method $path HTTP/1.0`r`nHost: 127.0.0.1`r`n${header}Connection: close`r`n`r`n")
         $stream.Write($wire, 0, $wire.Length)
+        if ($payload.Length -gt 0) { $stream.Write($payload, 0, $payload.Length) }
         $status = Read-AsciiLine $stream
         if ($status -notmatch '^HTTP/1\.[01] (\d{3})') { throw 'Invalid test HTTP response.' }
         $code = [int]$Matches[1]
-        while ((Read-AsciiLine $stream) -ne '') { }
+        $responseHeaders = @{}
+        while (($line = Read-AsciiLine $stream) -ne '') {
+            $sep = $line.IndexOf(':')
+            if ($sep -gt 0) { $responseHeaders[$line.Substring(0, $sep).Trim().ToLowerInvariant()] = $line.Substring($sep + 1).Trim() }
+        }
         $body = [IO.MemoryStream]::new()
         try {
             $buffer = [byte[]]::new(8192)
@@ -123,7 +149,7 @@ function Invoke-FixtureGet([int] $listenPort, [int] $pidOwner, [string] $path, [
                 if ($body.Length + $n -gt 16777216) { throw 'Test response exceeds limit.' }
                 $body.Write($buffer, 0, $n)
             }
-            return [PSCustomObject]@{ Status = $code; Body = [Text.Encoding]::UTF8.GetString($body.ToArray()) }
+            return [PSCustomObject]@{ Status = $code; Headers = $responseHeaders; Body = [Text.Encoding]::UTF8.GetString($body.ToArray()) }
         } finally { $body.Dispose() }
     } finally { $tcp.Dispose() }
 }
@@ -186,7 +212,7 @@ try {
     if ($unauth.Status -ne 401 -and $unauth.Status -ne 403 -and $unauth.Status -ne 404) { throw "Unexpected unauthenticated status: $($unauth.Status)." }
     $inventory = Invoke-FixtureGet $port $process.Id '/v0/management/model-inspector/inventory' $password
     if ($inventory.Status -ne 200) { throw "Inventory returned $($inventory.Status)." }
-    foreach ($secret in @($syntheticApiKey, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) {
+    foreach ($secret in @($syntheticApiKey, $syntheticApiKey2, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) {
         if ($inventory.Body.Contains($secret)) { throw 'Synthetic sensitive fixture appeared in inventory.' }
     }
     $data = $inventory.Body | ConvertFrom-Json
@@ -196,28 +222,122 @@ try {
     foreach ($entry in @($data.credentials)) {
         Write-Host "  provider=$($entry.provider), auth_kind=$($entry.auth_kind), models_state=$($entry.models_state), model_count=$(@($entry.models).Count)"
     }
-    if ($oauth.Count -ne 2 -or @($data.credentials).Count -ne 3) { throw 'Unexpected synthetic credential inventory.' }
+    if ($oauth.Count -ne 2 -or @($data.credentials).Count -ne 4) { throw 'Unexpected synthetic credential inventory.' }
     if (@($oauth | Select-Object -ExpandProperty credential_id -Unique).Count -ne 2) { throw 'OAuth credential variants were merged.' }
     if (@($oauth | Where-Object { @($_.models).Count -gt 0 }).Count -ne 2) { throw 'Synthetic OAuth registry models are missing.' }
     $fixtureGroup = @($data.credentials | Where-Object { $_.provider -eq 'openai-compatible-fixture-provider' })
     if ($fixtureGroup.Count -ne 1 -or @($fixtureGroup[0].models).Count -eq 0) { throw 'Synthetic API-key provider or model is missing.' }
     Write-Host "Synthetic provider models: $(@($fixtureGroup[0].models) -join ', ')."
     if (@($fixtureGroup[0].models) -notcontains 'fixture/synthetic-alias') { throw 'Expected prefixed synthetic alias is missing.' }
-    if ($api.Count -ne 1 -or $fixtureGroup[0].auth_kind -ne 'api_key') { throw 'Synthetic provider is present, but its API-key auth kind is not identifiable in inventory.' }
-    if (@($api | Where-Object { @($_.models).Count -gt 0 }).Count -ne 1) { throw 'Synthetic API-key model is missing.' }
+    if ($api.Count -ne 2 -or $fixtureGroup[0].auth_kind -ne 'api_key') { throw 'Synthetic provider is present, but its API-key auth kind is not identifiable in inventory.' }
+    if (@($api | Where-Object { @($_.models).Count -gt 0 }).Count -ne 2) { throw 'Synthetic API-key model is missing.' }
     Write-Host 'Isolated Core inventory checks passed.'
     # The match route never downloads by itself; without a catalog every pair is not_found.
     $matchesUnauth = Invoke-FixtureGet $port $process.Id '/v0/management/model-inspector/matches' ''
     if ($matchesUnauth.Status -ne 401 -and $matchesUnauth.Status -ne 403) { throw "Unexpected unauthenticated matches status: $($matchesUnauth.Status)." }
     $matchesResponse = Invoke-FixtureGet $port $process.Id '/v0/management/model-inspector/matches' $password
     if ($matchesResponse.Status -ne 200) { throw "Matches returned $($matchesResponse.Status)." }
-    foreach ($secret in @($syntheticApiKey, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) {
+    foreach ($secret in @($syntheticApiKey, $syntheticApiKey2, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) {
         if ($matchesResponse.Body.Contains($secret)) { throw 'Synthetic sensitive fixture appeared in matches.' }
     }
     $matchData = $matchesResponse.Body | ConvertFrom-Json
     $pairs = @($matchData.models)
     if ($matchData.catalog.state -ne 'missing' -or $pairs.Count -eq 0 -or @($pairs | Where-Object { $_.match.status -ne 'not_found' }).Count -ne 0) { throw 'Unexpected match result without catalog.' }
     Write-Host "Match route: catalog=$($matchData.catalog.state), pairs=$($pairs.Count), all not_found without catalog."
+
+    # ---- Reviewed write path: read section + ETag, plugin plan, PUT with If-Match, read back ----
+    $json = @{ 'Content-Type' = 'application/json' }
+    $clientKey = 'synthetic-client-' + $random
+    function Get-Config([string] $sectionPath) { return Invoke-FixtureGet $port $process.Id "/v8/management/config/$sectionPath" $password }
+    function Get-ETag { $r = Get-Config 'api-keys/openai-compatibility'; if ($r.Status -ne 200 -or -not $r.Headers['etag']) { throw 'Config ETag unavailable.' }; return $r.Headers['etag'] }
+    function ConvertTo-Canonical($value) { return ConvertTo-Json -InputObject $value -Depth 64 -Compress }
+    function Invoke-PlanApply([string] $kind, [string] $sectionJson, [string] $changesJson) {
+        $r = Invoke-FixtureRequest $port $process.Id 'POST' '/v0/management/model-inspector/plan' $password ('{"action":"apply","kind":"' + $kind + '","section":' + $sectionJson + ',"changes":' + $changesJson + '}') $json
+        if ($r.Status -ne 200) { throw "Plan ($kind) returned $($r.Status)." }
+        $plan = $r.Body | ConvertFrom-Json -Depth 64
+        if (@($plan.diff).Count -ne 1) { throw "Plan ($kind) diff has $(@($plan.diff).Count) entries." }
+        return [string]$plan.section_json
+    }
+    function Invoke-ConfigPut([string] $sectionPath, [string] $body, [string] $etag) {
+        return Invoke-FixtureRequest $port $process.Id 'PUT' "/v8/management/config/$sectionPath" $password $body @{ 'Content-Type' = 'application/json'; 'If-Match' = $etag }
+    }
+    function Wait-ContextLength([string[]] $ids, [long] $expected) {
+        $seen = 'none'
+        for ($i = 0; $i -lt 32; $i++) {
+            # The isolated core shuts down after 10 s without keep-alive requests.
+            [void](Invoke-FixtureGet $port $process.Id '/keep-alive' $password)
+            # The OpenAI /v1/models list omits context_length; the Gemini-format
+            # list reports inputTokenLimit, which falls back to ContextLength.
+            $models = Invoke-FixtureGet $port $process.Id '/v1beta/models' $clientKey
+            $seen = "HTTP $($models.Status)"
+            if ($models.Status -eq 200) {
+                $names = @($ids | ForEach-Object { "models/$_" })
+                $entries = @(($models.Body | ConvertFrom-Json -Depth 64).models | Where-Object { $names -contains $_.name })
+                $seen = "HTTP 200, entries: " + (($entries | ForEach-Object { "$($_.name)=$($_.inputTokenLimit)" }) -join ', ')
+                $hit = @($entries | Where-Object { $_.inputTokenLimit -eq $expected })
+                if ($hit.Count -gt 0) { return $hit[0].name }
+            }
+            Start-Sleep -Milliseconds 250
+        }
+        throw "Effective context_length $expected not observed for $($ids -join ', ') (last: $seen)."
+    }
+
+    $original = Get-Config 'api-keys/openai-compatibility'
+    if ($original.Status -ne 200) { throw "Config GET returned $($original.Status)." }
+    $originalSection = $original.Body | ConvertFrom-Json -Depth 64
+    $originalCanon = ConvertTo-Canonical $originalSection
+    Write-Host "Config section fields (group 0): $(($originalSection[0].PSObject.Properties.Name) -join ', ')."
+    $etag1 = $original.Headers['etag']
+    $candidate = Invoke-PlanApply 'openai-compatibility' $originalCanon '[{"target":{"provider":"openai-compatible-fixture-provider","model_id":"fixture/synthetic-alias"},"field":"max-context-length","value":123456}]'
+    $put = Invoke-ConfigPut 'api-keys/openai-compatibility' $candidate $etag1
+    if ($put.Status -ne 200) { throw "Config PUT returned $($put.Status): $($put.Body.Length) bytes." }
+    $etag2 = $put.Headers['etag']
+    if (-not $etag2 -or $etag2 -eq $etag1) { throw 'ETag did not change after write.' }
+    # Documented side effect (shown as a preview warning): comments inside the replaced list.
+    $fileAfter = [IO.File]::ReadAllText($configPath)
+    Write-Host "Comment inside the replaced list after write: $(if ($fileAfter.Contains('# Second group')) { 'kept' } else { 'lost' })."
+    $readback = (Get-Config 'api-keys/openai-compatibility').Body | ConvertFrom-Json -Depth 64
+    $fixture = @($readback | Where-Object { $_.name -eq 'fixture-provider' })[0]
+    $untouchedBefore = ConvertTo-Canonical (@($originalSection | Where-Object { $_.name -eq 'untouched-provider' })[0])
+    $untouchedAfter = ConvertTo-Canonical (@($readback | Where-Object { $_.name -eq 'untouched-provider' })[0])
+    if ($fixture.models[0].'max-context-length' -ne 123456) { throw 'Written value not read back.' }
+    if ($untouchedBefore -ne $untouchedAfter) { throw 'Untouched provider group changed.' }
+    if (-not (ConvertTo-Canonical $readback).Contains($syntheticApiKey) -or -not (ConvertTo-Canonical $readback).Contains($syntheticApiKey2)) { throw 'Upstream key changed by write.' }
+    $effectiveId = Wait-ContextLength @('synthetic-alias', 'fixture/synthetic-alias') 123456
+    Write-Host "Effective value observed ($effectiveId); testing stale ETag."
+    # Empty body: the core checks If-Match before reading it. Should the check
+    # be bypassed, the empty body is rejected as invalid JSON and nothing is written.
+    # (A rejected request with an unread body ends in a TCP reset on Windows.)
+    $stale = Invoke-ConfigPut 'api-keys/openai-compatibility' '' $etag1
+    if ($stale.Status -ne 412) { throw "Stale If-Match returned $($stale.Status), expected 412." }
+    Write-Host 'Stale ETag rejected; checking the core still responds.'
+    [void](Invoke-FixtureGet $port $process.Id '/keep-alive' $password)
+    Write-Host "API-key write: PUT 200, read back, untouched group and keys unchanged, stale ETag 412, effective context length via /v1beta/models ($effectiveId)."
+    $current = Get-Config 'api-keys/openai-compatibility'
+    $undo = Invoke-PlanApply 'openai-compatibility' (ConvertTo-Canonical ($current.Body | ConvertFrom-Json -Depth 64)) '[{"target":{"provider":"openai-compatible-fixture-provider","model_id":"synthetic-alias"},"field":"max-context-length","delete":true,"expect":123456}]'
+    $undoPut = Invoke-ConfigPut 'api-keys/openai-compatibility' $undo $current.Headers['etag']
+    if ($undoPut.Status -ne 200) { throw "Undo PUT returned $($undoPut.Status)." }
+    if ((ConvertTo-Canonical ((Get-Config 'api-keys/openai-compatibility').Body | ConvertFrom-Json -Depth 64)) -ne $originalCanon) { throw 'Undo did not restore the original section.' }
+    Write-Host 'API-key undo: section equals the original again.'
+
+    $codexModel = @($oauth | Where-Object { $_.provider -eq 'codex' })[0].models[0]
+    $oauthGet = Get-Config 'oauth/settings'
+    $oauthSection = if ($oauthGet.Status -eq 200) { $oauthGet.Body } elseif ($oauthGet.Status -eq 404) { '{}' } else { throw "OAuth settings GET returned $($oauthGet.Status)." }
+    $oauthCandidate = Invoke-PlanApply 'oauth-settings' $oauthSection ('[{"target":{"provider":"codex","model_id":"' + $codexModel + '"},"field":"max-context-length","value":777777}]')
+    $oauthPut = Invoke-ConfigPut 'oauth/settings' $oauthCandidate (Get-ETag)
+    if ($oauthPut.Status -ne 200) { throw "OAuth settings PUT returned $($oauthPut.Status)." }
+    $oauthRead = (Get-Config 'oauth/settings').Body | ConvertFrom-Json -Depth 64
+    if (@($oauthRead.codex | Where-Object { $_.name -eq $codexModel -and $_.'max-context-length' -eq 777777 }).Count -ne 1) { throw 'OAuth override not read back.' }
+    $oauthEffective = Wait-ContextLength @($codexModel) 777777
+    Write-Host "OAuth write: PUT 200, read back, effective context length via /v1beta/models ($oauthEffective)."
+    $oauthNow = Get-Config 'oauth/settings'
+    $oauthUndo = Invoke-PlanApply 'oauth-settings' $oauthNow.Body ('[{"target":{"provider":"codex","model_id":"' + $codexModel + '"},"field":"max-context-length","delete":true,"expect":777777}]')
+    $oauthUndoPut = Invoke-ConfigPut 'oauth/settings' $oauthUndo $oauthNow.Headers['etag']
+    if ($oauthUndoPut.Status -ne 200) { throw "OAuth undo PUT returned $($oauthUndoPut.Status)." }
+    $oauthAfter = Get-Config 'oauth/settings'
+    if ($oauthAfter.Status -eq 200 -and @(($oauthAfter.Body | ConvertFrom-Json -Depth 64).PSObject.Properties).Count -ne 0) { throw 'OAuth undo left settings behind.' }
+    Write-Host 'OAuth undo: settings empty again.'
+    Write-Host 'Isolated Core write-path checks passed.'
 } finally {
     $didExit = $true; $exitCode = 0
     if ($started) {
@@ -225,10 +345,12 @@ try {
         if ($didExit) { $exitCode = $process.ExitCode; Write-Host "Isolated Core exited naturally (exit code $exitCode)." }
         else { Write-Warning "Isolated Core PID $($process.Id) did not exit on its own; it was NOT terminated. Workspace: $root" }
     }
-    foreach ($ev in @(Get-Event -SourceIdentifier $errId -ErrorAction SilentlyContinue)) {
+    $logEvents = @(Get-Event -SourceIdentifier $errId -ErrorAction SilentlyContinue)
+    if ($env:INSPECTOR_TEST_VERBOSE -eq '1') { $logEvents += @(Get-Event -SourceIdentifier $outId -ErrorAction SilentlyContinue) }
+    foreach ($ev in $logEvents) {
         $message = [string]$ev.SourceEventArgs.Data
-        if ($message -match 'pluginhost:') {
-            foreach ($secret in @($syntheticApiKey, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) { $message = $message.Replace($secret, '[redacted]') }
+        if ($message -match 'pluginhost:' -or $env:INSPECTOR_TEST_VERBOSE -eq '1') {
+            foreach ($secret in @($syntheticApiKey, $syntheticApiKey2, $syntheticOAuthA, $syntheticOAuthB, $password, 'fixture-a@example.invalid', 'fixture-b@example.invalid')) { $message = $message.Replace($secret, '[redacted]') }
             Write-Host $message
         }
     }
@@ -236,6 +358,7 @@ try {
     Unregister-Event -SourceIdentifier $errId -ErrorAction SilentlyContinue
     $process.Dispose()
     $denyListener.Stop()
+    [void](Wait-Job $denyJob -Timeout 5); Remove-Job $denyJob -Force -ErrorAction SilentlyContinue
     if (-not $didExit) { throw 'Isolated Core did not exit naturally; no termination was attempted.' }
     if ($exitCode -ne 0) { throw "Isolated Core exited with code $exitCode." }
 }

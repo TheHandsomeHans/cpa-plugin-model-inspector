@@ -23,6 +23,7 @@ const (
 	InventoryPath = "/v0/management/model-inspector/inventory"
 	ReferencePath = "/v0/management/model-inspector/reference"
 	MatchesPath   = "/v0/management/model-inspector/matches"
+	PlanPath      = "/v0/management/model-inspector/plan"
 	ResourcePath  = "/v0/resource/plugins/model-inspector/index"
 )
 
@@ -142,11 +143,14 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 			}
 			p.resourcePath = base + "/index"
 		}
-		return success(map[string]any{"routes": []route{{"GET", StatusPath}, {"GET", InventoryPath}, {"POST", ReferencePath}, {"GET", MatchesPath}}, "resources": []resource{{"/index", "Model Inspector", "Read-only model inventory"}}})
+		return success(map[string]any{"routes": []route{{"GET", StatusPath}, {"GET", InventoryPath}, {"POST", ReferencePath}, {"GET", MatchesPath}, {"POST", PlanPath}}, "resources": []resource{{"/index", "Model Inspector", "Model inventory, models.dev matching and reviewed metadata corrections"}}})
 	case "management.handle":
 		var req managementRequest
 		if json.Unmarshal(request, &req) != nil {
 			return failure("invalid_request", "invalid management request")
+		}
+		if req.Path == PlanPath && req.Method == "POST" {
+			return success(p.planRequest(req))
 		}
 		if req.Path == ReferencePath && req.Method == "POST" {
 			return success(p.referenceRequest(req))
@@ -158,7 +162,7 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 		case p.resourcePath:
 			return success(resourceResponse())
 		case StatusPath:
-			return success(jsonResponse(200, map[string]any{"status": "ready", "mode": "read_only", "apply": "disabled", "inventory_source": "host_registry", "provider_catalog": "unknown", "pseudonym_scope": "plugin_lifetime"}))
+			return success(jsonResponse(200, map[string]any{"status": "ready", "mode": "read_and_reviewed_write", "apply": "page_via_config_api_if_match", "writes_config_itself": false, "inventory_source": "host_registry", "provider_catalog": "unknown", "pseudonym_scope": "plugin_lifetime"}))
 		case InventoryPath:
 			inventory, err := p.inventory(req.HostCallbackID)
 			if err != nil {
