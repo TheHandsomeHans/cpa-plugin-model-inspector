@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.0
+
+- **Pin a model list:**
+  - An API-key group (Claude, Gemini, xAI, Meta) without a `models` list serves the core's default catalog, so per-model settings cannot be stored there.
+  - The Current card now offers "Pin model list": the group gets exactly today's default models from the CLIProxyAPI catalog, after which every field is editable. Preview, If-Match, read-back and undo apply.
+  - Codex is excluded because its defaults depend on the account plan.
+  - Trade-off, stated in the preview: later catalog additions are not offered by that group until the list is removed.
+- **Background difference screening:** after the matches load, after each apply and every 10 minutes, the page compares every model's config with the vendor proposals, silently.
+  - Models with differences are marked in the dropdown ("● … N differences"), in the provider tabs (dot) and in the model header.
+  - A "With differences" filter shows only those models.
+- **Pending list grouped by model:** a click on a model jumps to it in the picker.
+- The read-back of a pinned or removed list is verified by its exact inverse.
+
 ## 0.4.0
 
 - **Live provider values:**

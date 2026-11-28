@@ -81,6 +81,24 @@ As of 28 November 2026. This report separates unit tests, native ABI tests with 
 
   See [docs/plugin-conformance.md](docs/plugin-conformance.md).
 
+### 0.5.0 (28 November 2026)
+- **Go tests (configpatch, plan):**
+  - Pin a Claude group without models: only `models` is added and the sentinel key is unchanged.
+  - Pin plus an edit of the pinned model in one batch.
+  - Pin refused: when a list exists (precondition), for codex/openai/oauth, with a wrong provider, with bad values, or twice per group.
+  - Undo restores the original exactly; undo is refused once the list was edited.
+  - `/plan` returns `pin_groups` for an unlisted model and never echoes keys.
+- **JS tests:**
+  - Pending list grouped by model; a header click selects the model, widens the filters and opens the list.
+  - Background screening: marks, counts, the "With differences" filter, the tab dot and the header badge. A failing plan stays silent; the 10-minute timer chain is superseded by a reload.
+  - Pin box with group select; missing or unreachable catalog; history undo queues a delete with the pinned IDs.
+- **Browser** (fixture with real plugin code and a Claude group without models):
+  - The dropdown marked models with differences ("● … N differences").
+  - "Pin model list" for `opus-z` → preview `api-keys.claude[1].models` → apply → "Saved and read back". The group got the three catalog IDs and kept its key, and `opus-z` was editable in all fields.
+  - This click test found a bug: the read-back re-applied the pin, which is refused by design, so every pin was reported as unconfirmed. It is fixed by checking the exact inverse change.
+- **Build:** `dist/build-0.5.0` (DLL SHA-256 `71b4e5cd06dfa3668e4f7c143a9fa8dee086abcb41d559e90d52abfedb3f2d4a`), ZIP SHA-256 `319dd271d92ea37f5b508e9e58978d6c3072c724d29f1ffdcf17d6cf5e59a786`. Race tests, vet and the store test passed. `test-isolated-core.ps1` on the installed-core copy passed, Exit 0.
+- **Not verified:** pinning against a real core, including whether the core then serves the pinned list.
+
 ### 0.4.0 (28 November 2026)
 - **Process:** analysis by two Sonnet agents (core source v8.1.8; EasyCLIProxyAPI source). Implementation by two Haiku executors (backend, frontend). Review and fixes by the lead.
 - **Go tests:**

@@ -43,9 +43,20 @@ type planTarget struct {
 	LiveRequest *configpatch.LiveRequest `json:"live_request,omitempty"`
 	OutputLimit any                      `json:"output_limit,omitempty"` // read-only: no core field exists
 	Proposals   []configpatch.Proposal   `json:"proposals"`
+	PinGroups   []pinGroup               `json:"pin_groups,omitempty"` // unresolved target: groups that could be pinned
+}
+
+// pinGroup is an api-keys group without a model list; a "models" change with
+// Group set to Index pins the list. It never carries the group's keys.
+type pinGroup struct {
+	Index  int    `json:"index"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix,omitempty"`
 }
 
 const reencodeWarning = "On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8."
+
+const pinWarning = "Pinning a model list freezes the group's models: later additions to the core's default catalog are not offered by this group until the list is removed."
 
 // Warnings shown in every preview; they describe proven core behavior. The
 // map also lists the accepted section kinds.
@@ -56,10 +67,49 @@ var planWarnings = func() map[configpatch.Kind][]string {
 	}
 	for _, k := range configpatch.APIKeyKinds {
 		fam := strings.TrimSuffix(string(k), "-api-key")
-		w[k] = []string{"The core replaces the whole api-keys." + fam + " list: comments inside it are lost and its keys are written in alphabetical order.", reencodeWarning}
+		first := "The core replaces the whole api-keys." + fam + " list: comments inside it are lost and its keys are written in alphabetical order."
+		if pinnable(k) {
+			first += " " + pinWarning
+		}
+		w[k] = []string{first, reencodeWarning}
 	}
 	return w
 }()
+
+// pinnable reports the families whose groups can take a pinned model list.
+// Codex is excluded because its default models depend on the account plan.
+func pinnable(k configpatch.Kind) bool {
+	switch k {
+	case configpatch.KindClaude, configpatch.KindGemini, configpatch.KindXAI, configpatch.KindMeta:
+		return true
+	}
+	return false
+}
+
+// pinGroups lists the groups of the target's family whose model list is absent,
+// null or empty, so that the unlisted model could be pinned there.
+func pinGroups(kind configpatch.Kind, section any, t configpatch.Target) []pinGroup {
+	if !pinnable(kind) || strings.ToLower(strings.TrimSpace(t.Provider)) != strings.TrimSuffix(string(kind), "-api-key") {
+		return nil
+	}
+	groups, _ := section.([]any)
+	var out []pinGroup
+	for i, gv := range groups {
+		g, ok := gv.(map[string]any)
+		if !ok {
+			continue
+		}
+		if v, present := g["models"]; present && v != nil {
+			if list, ok := v.([]any); !ok || len(list) > 0 {
+				continue
+			}
+		}
+		name, _ := g["name"].(string)
+		prefix, _ := g["prefix"].(string)
+		out = append(out, pinGroup{Index: i, Name: name, Prefix: prefix})
+	}
+	return out
+}
 
 func planError(code int, kind, message string) managementResponse {
 	return jsonResponse(code, map[string]string{"error": kind, "message": message})
@@ -127,6 +177,9 @@ func (p *Plugin) propose(kind configpatch.Kind, section any, targets []configpat
 		loc, err := configpatch.Resolve(kind, section, t)
 		if err != nil {
 			e.Error = err.Error()
+			if errors.Is(err, configpatch.ErrNotFound) {
+				e.PinGroups = pinGroups(kind, section, t)
+			}
 			out = append(out, e)
 			continue
 		}

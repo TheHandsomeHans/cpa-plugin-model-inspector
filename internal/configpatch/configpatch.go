@@ -72,6 +72,9 @@ const (
 	FieldThinkingMax      Field = "thinking.max"
 	FieldThinkingZero     Field = "thinking.zero-allowed"
 	FieldThinkingDynamic  Field = "thinking.dynamic-allowed"
+	// FieldModels pins an API-key group's model list. It is not in Fields: it is
+	// handled by applyModels before all other changes.
+	FieldModels Field = "models"
 )
 
 // thinkingKeys maps the fields stored in a model's "thinking" object to their key.
@@ -365,7 +368,8 @@ func Current(section any, loc Location, f Field) (any, bool) {
 
 // Change sets (or with Delete removes) one field. Expect, when set, is a
 // precondition on the current value (used for undo); ExpectAbsent requires
-// the field to be absent.
+// the field to be absent. Group is used only by FieldModels: the index of the
+// API-key group whose model list is pinned or unpinned.
 type Change struct {
 	Target       Target `json:"target"`
 	Field        Field  `json:"field"`
@@ -373,6 +377,7 @@ type Change struct {
 	Delete       bool   `json:"delete,omitempty"`
 	Expect       any    `json:"expect,omitempty"`
 	ExpectAbsent bool   `json:"expect_absent,omitempty"`
+	Group        *int   `json:"group,omitempty"`
 }
 
 type DiffEntry struct {
@@ -396,8 +401,28 @@ func Apply(kind Kind, section any, changes []Change) (any, []DiffEntry, error) {
 	}
 	candidate := clone(section)
 	var diff []DiffEntry
+	// Pinning goes first so that field changes in the same batch can target
+	// the models it creates.
+	pinned := map[int]bool{}
+	for _, c := range changes {
+		if c.Field != FieldModels {
+			continue
+		}
+		if c.Group != nil && pinned[*c.Group] {
+			return nil, nil, fmt.Errorf("%w: several model changes for api-keys group %d", ErrInvalid, *c.Group)
+		}
+		entry, err := applyModels(kind, candidate, c)
+		if err != nil {
+			return nil, nil, err
+		}
+		pinned[*c.Group] = true
+		diff = append(diff, entry)
+	}
 	touched := map[string]bool{}
 	for _, c := range changes {
+		if c.Field == FieldModels {
+			continue
+		}
 		if !allowed[c.Field] {
 			return nil, nil, fmt.Errorf("%w: field %q not writable for %s", ErrInvalid, c.Field, kind)
 		}
@@ -485,6 +510,103 @@ func Apply(kind Kind, section any, changes []Change) (any, []DiffEntry, error) {
 	return candidate, diff, nil
 }
 
+// applyModels pins (Value) or unpins (Delete with Expect) the "models" list of
+// one api-keys group. A group with a list is never overwritten by a pin.
+func applyModels(kind Kind, candidate any, c Change) (DiffEntry, error) {
+	switch kind {
+	case KindClaude, KindGemini, KindXAI, KindMeta:
+	default:
+		return DiffEntry{}, fmt.Errorf("%w: models cannot be pinned for %s", ErrInvalid, kind)
+	}
+	fam := family(kind)
+	if strings.ToLower(strings.TrimSpace(c.Target.Provider)) != fam {
+		return DiffEntry{}, fmt.Errorf("%w: models target provider %q is not the %s API-key family", ErrInvalid, c.Target.Provider, fam)
+	}
+	groups, ok := candidate.([]any)
+	if !ok {
+		return DiffEntry{}, fmt.Errorf("%w: api-keys.%s must be a list", ErrInvalid, fam)
+	}
+	if c.Group == nil || *c.Group < 0 || *c.Group >= len(groups) {
+		return DiffEntry{}, fmt.Errorf("%w: models group index out of range", ErrInvalid)
+	}
+	group, ok := groups[*c.Group].(map[string]any)
+	if !ok {
+		return DiffEntry{}, fmt.Errorf("%w: api-keys.%s[%d] must be an object", ErrInvalid, fam, *c.Group)
+	}
+	path := fmt.Sprintf("api-keys.%s[%d].models", fam, *c.Group)
+	cur := group["models"]
+	if c.Delete {
+		if c.Value != nil {
+			return DiffEntry{}, fmt.Errorf("%w: delete with value", ErrInvalid)
+		}
+		names, ok := pinNames(c.Expect)
+		if !ok {
+			return DiffEntry{}, fmt.Errorf("%w: models expect must be a list of names", ErrInvalid)
+		}
+		list, ok := cur.([]any)
+		if !ok || len(list) != len(names) {
+			return DiffEntry{}, fmt.Errorf("%w: %s", ErrPrecondition, path)
+		}
+		for i, x := range list {
+			m, ok := x.(map[string]any)
+			if !ok || len(m) != 1 {
+				return DiffEntry{}, fmt.Errorf("%w: %s", ErrPrecondition, path)
+			}
+			if s, _ := m["name"].(string); s != names[i] {
+				return DiffEntry{}, fmt.Errorf("%w: %s", ErrPrecondition, path)
+			}
+		}
+		delete(group, "models")
+		return DiffEntry{c.Target, path, FieldModels, len(names), nil}, nil
+	}
+	if cur != nil {
+		if list, ok := cur.([]any); !ok || len(list) > 0 {
+			return DiffEntry{}, fmt.Errorf("%w: %s", ErrPrecondition, path)
+		}
+	}
+	names, ok := pinNames(c.Value)
+	if !ok {
+		return DiffEntry{}, fmt.Errorf("%w: models must be 1 to 1000 unique model names", ErrInvalid)
+	}
+	list := make([]any, len(names))
+	for i, n := range names {
+		list[i] = map[string]any{"name": n}
+	}
+	group["models"] = list
+	return DiffEntry{c.Target, path, FieldModels, nil, len(names)}, nil
+}
+
+// pinNames returns the model names of a pinned list: 1 to 1000 unique, non-empty
+// strings of at most 256 characters without control characters.
+func pinNames(v any) ([]string, bool) {
+	var out []string
+	switch list := v.(type) {
+	case []string:
+		out = list
+	case []any:
+		for _, x := range list {
+			s, ok := x.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+	default:
+		return nil, false
+	}
+	if len(out) == 0 || len(out) > 1000 {
+		return nil, false
+	}
+	seen := map[string]bool{}
+	for _, s := range out {
+		if strings.TrimSpace(s) == "" || len(s) > 256 || strings.IndexFunc(s, unicode.IsControl) >= 0 || seen[s] {
+			return nil, false
+		}
+		seen[s] = true
+	}
+	return out, true
+}
+
 func removeEmptyThinking(section any, loc Location) {
 	delete(modelAt(section, loc.Group, loc.Model), "thinking")
 }
@@ -519,9 +641,19 @@ func appendOAuthEntry(section any, loc Location, modelID string) Location {
 // removed symmetrically.
 func verify(kind Kind, original, candidate any, changes []Change) error {
 	a, b := clone(original), clone(candidate)
+	// Field strips run before the model lists go, so a field change on a pinned
+	// model still resolves in the candidate and is removed there.
 	for _, c := range changes {
-		strip(kind, a, c)
-		strip(kind, b, c)
+		if c.Field != FieldModels {
+			strip(kind, a, c)
+			strip(kind, b, c)
+		}
+	}
+	for _, c := range changes {
+		if c.Field == FieldModels {
+			stripModels(a, c)
+			stripModels(b, c)
+		}
 	}
 	if kind == KindOAuth {
 		dropEmptyChannels(a)
@@ -548,6 +680,17 @@ func strip(kind Kind, tree any, c Change) {
 	}
 	if loc.Kind == KindOAuth {
 		removeBareOAuthEntry(tree, loc)
+	}
+}
+
+// stripModels removes the "models" key of the pinned group from a tree copy.
+func stripModels(tree any, c Change) {
+	groups, ok := tree.([]any)
+	if !ok || c.Group == nil || *c.Group < 0 || *c.Group >= len(groups) {
+		return
+	}
+	if group, ok := groups[*c.Group].(map[string]any); ok {
+		delete(group, "models")
 	}
 }
 

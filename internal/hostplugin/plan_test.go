@@ -242,3 +242,65 @@ func TestPlanLiveRequest(t *testing.T) {
 		t.Fatalf("oauth live_request: %d %s", oauth.StatusCode, oauth.Body)
 	}
 }
+
+func TestPlanPinGroups(t *testing.T) {
+	h := newCatalogHarness(t, hostModels)
+	h.refresh(t, false)
+	section := `[{"name":"empty","api-key":"PLAN-SENTINEL-KEY","models":[]},{"name":"listed","api-key":"PLAN-SENTINEL-KEY-2","models":[{"name":"chat-mini"}]},{"name":"absent","prefix":"pfx","api-key":"PLAN-SENTINEL-KEY-3"}]`
+	r := planCall(h.p, `{"action":"propose","kind":"claude-api-key","section":`+section+`,"targets":[{"provider":"claude","model_id":"absent"},{"provider":"gemini","model_id":"absent"}]}`)
+	if r.StatusCode != 200 || strings.Contains(string(r.Body), "PLAN-SENTINEL-KEY") {
+		t.Fatalf("propose: %d %s", r.StatusCode, r.Body)
+	}
+	var got struct {
+		Targets []struct {
+			Error     string `json:"error"`
+			PinGroups []struct {
+				Index  int    `json:"index"`
+				Name   string `json:"name"`
+				Prefix string `json:"prefix"`
+			} `json:"pin_groups"`
+		} `json:"targets"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(r.Body, &got); err != nil || len(got.Targets) != 2 {
+		t.Fatalf("decode: %v %s", err, r.Body)
+	}
+	pins := got.Targets[0].PinGroups
+	if !strings.Contains(got.Targets[0].Error, "adding one would change routing") || len(pins) != 2 || pins[0].Index != 0 || pins[0].Name != "empty" || pins[1].Index != 2 || pins[1].Prefix != "pfx" {
+		t.Fatalf("pin groups: %s", r.Body)
+	}
+	if !strings.Contains(got.Warnings[0], "Pinning a model list freezes") {
+		t.Fatalf("warning: %s", r.Body)
+	}
+	// The gemini target names another family than the section: nothing to pin.
+	if got.Targets[1].PinGroups != nil {
+		t.Fatalf("wrong family offered pins: %s", r.Body)
+	}
+
+	apply := planCall(h.p, `{"action":"apply","kind":"claude-api-key","section":`+section+`,"changes":[{"target":{"provider":"claude","model_id":"absent"},"field":"models","group":0,"value":["chat-mini"]},{"target":{"provider":"claude","model_id":"chat-mini"},"field":"display-name","value":"Chat"}]}`)
+	var res struct {
+		SectionJSON string `json:"section_json"`
+		Diff        []struct {
+			Path, Field string
+			Old, New    any
+		} `json:"diff"`
+	}
+	// Pinned only in batch order: chat-mini then also sits in the "listed" group.
+	if apply.StatusCode != 422 {
+		t.Fatalf("display-name on a model listed in two groups must be ambiguous: %d %s", apply.StatusCode, apply.Body)
+	}
+	apply = planCall(h.p, `{"action":"apply","kind":"claude-api-key","section":`+section+`,"changes":[{"target":{"provider":"claude","model_id":"absent"},"field":"models","group":0,"value":["chat-mini"]}]}`)
+	if apply.StatusCode != 200 || json.Unmarshal(apply.Body, &res) != nil {
+		t.Fatalf("apply: %d %s", apply.StatusCode, apply.Body)
+	}
+	if len(res.Diff) != 1 || res.Diff[0].Path != "api-keys.claude[0].models" || res.Diff[0].Field != "models" || res.Diff[0].Old != nil || res.Diff[0].New != float64(1) {
+		t.Fatalf("diff: %s", apply.Body)
+	}
+	if !strings.Contains(res.SectionJSON, `"models":[{"name":"chat-mini"}]`) {
+		t.Fatalf("section_json: %s", res.SectionJSON)
+	}
+	// The keys appear only inside section_json, as they did in the request.
+	if strings.Count(string(apply.Body), "PLAN-SENTINEL-KEY") != strings.Count(res.SectionJSON, "PLAN-SENTINEL-KEY") {
+		t.Fatalf("key echoed outside section_json: %s", apply.Body)
+	}
+}

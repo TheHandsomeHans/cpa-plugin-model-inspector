@@ -13,13 +13,14 @@ A native CLIProxyAPI plugin for EasyCLIProxyAPI. It lists the models of every AP
   - **CLIProxyAPI catalog:** the core's model definitions (router-for-me `models.json`), which apply when the config sets no value.
 - **Alias detection:** native ID, provider alias (`models[].alias`) or global OAuth alias (`oauth.model-alias`). For an alias, vendor and core values are looked up by the upstream name.
 - **Live provider values** for API-key connections: the page asks the provider's own models endpoint through the core's `api-call` proxy (key stays in the core, configured headers plus `User-Agent: EasyCLIProxyAPI/1.0`). The plugin route `/live` returns only present, well-typed values. Silent and non-blocking; the Vendor card tags each value `live` or `models.dev`. OAuth connections are not queried.
+- **Difference screening:** the page silently compares every model with the vendor proposals in the background and marks models with differences in the dropdown, tabs and header; a "With differences" filter lists them. The pending list is grouped by model, and a click jumps to the model.
 - **View:** compact layout, text size A−/A+, System/Light/Dark, remembered in this browser. Exports use the browser's save dialog where available.
 - **Automatic models.dev matching.** When the page opens, the public catalog is downloaded at most once per 24 hours (memory cache, no credentials sent).
   - A model counts as matched only if exactly one first-party provider (anthropic, openai, google, xai, mistral, …) lists the identical ID. The same ID up to letter case also counts, shown as its own rule.
   - Everything else (several first parties, prefix/suffix variants, third-party hosts) is a suggestion only.
 - **Editing in place.** The core config schema decides what is writable:
   - OpenAI-compatible models: `display-name`, `max-context-length`, input/output modalities, `thinking.levels`, and the thinking budget (`thinking.min`, `thinking.max`, `zero-allowed`, `dynamic-allowed`).
-  - Models listed in Claude, Codex, Gemini, xAI or Meta API-key groups (`api-keys.<family>[].models[]`): `display-name`, `max-context-length`, `thinking.levels` and the thinking budget. A model listed in several groups, or in none, is not editable; adding a model entry would change routing.
+  - Models listed in Claude, Codex, Gemini, xAI or Meta API-key groups (`api-keys.<family>[].models[]`): `display-name`, `max-context-length`, `thinking.levels` and the thinking budget. A model listed in several groups is not editable. A group without a `models` list serves the core default catalog; "Pin model list" gives it exactly today's default models (Claude, Gemini, xAI, Meta; not Codex, whose defaults depend on the plan), after which its models are editable. Later catalog additions are then not offered by that group until the list is removed.
   - OAuth channels: `oauth.settings.<channel>` `max-context-length` only.
   - If a model can be edited both in an API-key group and in OAuth settings, the card offers both.
 

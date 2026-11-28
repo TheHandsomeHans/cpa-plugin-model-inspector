@@ -117,21 +117,26 @@
   }
   // One entry per provider-model pair: config kind, core channel and vendor
   // match all depend on the provider. Sorted by provider so groups stay together.
-  function allPairs() {
+  // Every provider-model pair whose credentials pass keep(credential).
+  function pairMap(keep) {
     const map = new Map();
     credentials.forEach(c => {
-      if (state.value && c.state !== state.value) return;
+      if (!keep(c)) return;
       c.models.forEach(m => {
         const key = matchKey(c.provider, m);
         if (!map.has(key)) map.set(key, {key, provider: c.provider, model: m, creds: []});
         map.get(key).creds.push(c);
       });
     });
+    return map;
+  }
+  function allPairs() {
+    const map = pairMap(c => !state.value || c.state === state.value);
     const query = search.value.trim().toLocaleLowerCase();
     return [...map.values()]
       .filter(p => !kind.value || p.creds.some(c => c.kind === kind.value))
       .filter(p => !query || contains(p.model, query) || contains(p.provider, query))
-      .filter(p => !match.value || matchStatus(p.provider, p.model) === match.value)
+      .filter(p => !match.value || (match.value === 'diff' ? diffs.has(p.key) : matchStatus(p.provider, p.model) === match.value))
       .sort((a, b) => a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
   }
   function renderTabs(candidates) {
@@ -139,12 +144,14 @@
     if (!loaded) return;
     const counts = new Map();
     candidates.forEach(p => counts.set(p.provider, (counts.get(p.provider) || 0) + 1));
+    const diffProviders = new Set([...diffs.keys()].map(k => k.split('\u0000')[0]));
     if (providerFilter && !credentials.some(c => c.provider === providerFilter)) providerFilter = '';
     const add = (value, label, count) => {
       const tab = tint(element('button', undefined, 'tab'), value || 'all'); tab.type = 'button';
       tab.setAttribute('role', 'tab'); tab.setAttribute('aria-selected', String(providerFilter === value));
       if (value) tab.appendChild(element('span', undefined, 'dot'));
       tab.appendChild(element('span', label));
+      if (value && diffProviders.has(value)) tab.appendChild(element('span', undefined, 'diff-dot'));
       tab.appendChild(element('span', String(count), 'count'));
       tab.addEventListener('click', () => { providerFilter = value; limit = 100; render(false); });
       providerTabs.appendChild(tab);
@@ -162,10 +169,14 @@
       if (p.provider !== groupProvider) {
         groupProvider = p.provider;
         group = element('optgroup');
-        group.label = providerLabel(p.provider) + ' — ' + pairs.filter(x => x.provider === p.provider).length + ' model(s)';
+        const count = pairs.filter(x => x.provider === p.provider).length;
+        const withDiff = pairs.filter(x => x.provider === p.provider && diffs.has(x.key)).length;
+        group.label = providerLabel(p.provider) + ' — ' + count + ' model(s)' + (withDiff ? ' · ' + withDiff + ' with differences' : '');
         modelSelect.appendChild(group);
       }
-      const option = element('option', p.model + '   ·   ' + providerLabel(p.provider) + '   ·   ' + MATCH_LABELS[matchStatus(p.provider, p.model)]);
+      const diff = diffs.get(p.key);
+      const option = element('option', (diff ? '● ' : '') + p.model + '   ·   ' + providerLabel(p.provider) + '   ·   ' + MATCH_LABELS[matchStatus(p.provider, p.model)] + (diff ? '   ·   ' + diffText(diff.count) : ''));
+      if (diff) option.className = 'has-diff';
       option.value = p.key; group.appendChild(option);
     });
     const previous = selected;
@@ -188,6 +199,7 @@
     refresh.disabled = true;
     status.textContent = 'Loading inventory…';
     credentials = []; loaded = false; matches = null; aliasCache = null; coreCache.clear(); liveCache.clear(); selected = '';
+    screenRun++; diffs = new Map();
     renderSummary(); render(true);
     try {
       if (typeof managementKey() !== 'string' || !managementKey().trim()) {
@@ -227,6 +239,7 @@
       matches = next; catalog = data.catalog;
       renderCatalogStatus([note, catalog.state === 'missing' ? 'Use Reload models.dev catalog to try again.' : ''].filter(Boolean).join(' '));
       renderSummary(); render(true);
+      screenDiffs();
     } catch (_) {
       if (generation === catalogGeneration) renderCatalogStatus('Match results could not be loaded.');
     } finally {
@@ -279,13 +292,14 @@
   FAMILIES.forEach(f => { SECTION_PATHS[f + '-api-key'] = 'api-keys/' + f; });
   const KIND_LABELS = {'openai-compatibility': 'OpenAI-compatible group', 'oauth-settings': 'OAuth settings'};
   FAMILIES.forEach(f => { KIND_LABELS[f + '-api-key'] = f + ' API-key group'; });
-  const FIELD_LABELS = {'max-context-length': 'Context window', 'display-name': 'Display name', 'input-modalities': 'Input types', 'output-modalities': 'Output types', 'thinking.levels': 'Reasoning levels', 'thinking.min': 'Thinking budget min', 'thinking.max': 'Thinking budget max', 'thinking.zero-allowed': 'Thinking can be turned off (0)', 'thinking.dynamic-allowed': 'Dynamic budget (-1)'};
+  const FIELD_LABELS = {'max-context-length': 'Context window', 'display-name': 'Display name', 'input-modalities': 'Input types', 'output-modalities': 'Output types', 'thinking.levels': 'Reasoning levels', 'thinking.min': 'Thinking budget min', 'thinking.max': 'Thinking budget max', 'thinking.zero-allowed': 'Thinking can be turned off (0)', 'thinking.dynamic-allowed': 'Dynamic budget (-1)', 'models': 'Model list'};
   // Same allowlists as internal/configpatch: only values with a core meaning.
   const MODALITIES = ['text', 'image', 'audio', 'video', 'pdf'];
   const LEVELS = ['none', 'auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const BOOL_FIELDS = ['thinking.zero-allowed', 'thinking.dynamic-allowed'];
   const INT_FIELDS = {'max-context-length': [1, 100000000], 'thinking.min': [0, 10000000], 'thinking.max': [0, 10000000]};
   const pendingList = $('pending'), pendingStatus = $('pending-status'), previewResult = $('preview-result');
+  const pendingDetails = $('pending-details');
   const applyButton = $('apply'), applyStatus = $('apply-status'), historyList = $('history');
   const pending = new Map(), history = [];
   let previewed = null;
@@ -299,7 +313,10 @@
   }
   function show(value) { return value === null || value === undefined ? 'not set' : Array.isArray(value) ? value.join(', ') || '[]' : typeof value === 'boolean' ? (value ? 'yes' : 'no') : String(value); }
   function fieldLabel(field) { return FIELD_LABELS[field] || field; }
-  function changeKey(kind, target, field) { return [kind, target.provider, target.model_id, field].join('\u0000'); }
+  // A pinned model list is reported by its size.
+  function showField(field, value) { return field === 'models' && typeof value === 'number' ? value + ' models' : show(value); }
+  // The group index keeps two pinned API-key groups of one model apart.
+  function changeKey(kind, target, field, group) { return [kind, target.provider, target.model_id, field, group === undefined ? '' : group].join('\u0000'); }
   // Sections are kept as raw text: parsing them could round large integers
   // in unrelated fields, which would then be written back.
   async function readSection(kind) {
@@ -339,18 +356,42 @@
     return '';
   }
   function invalidatePreview() { previewed = null; applyButton.disabled = true; clear(previewResult); }
+  // Changes are grouped by model; the header selects that model in the picker.
   function renderPending() {
     clear(pendingList);
+    const groups = new Map();
     pending.forEach((item, key) => {
-      const li = element('li', item.label + ' ');
-      li.appendChild(button('Remove', 'btn small ghost', () => { pending.delete(key); invalidatePreview(); renderPending(); renderStrip(); }));
+      const target = item.change.target, groupKey = [item.kind, target.provider, target.model_id].join('\u0000');
+      if (!groups.has(groupKey)) groups.set(groupKey, {kind: item.kind, target, items: []});
+      groups.get(groupKey).items.push({key, item});
+    });
+    groups.forEach(group => {
+      const li = element('li', undefined, 'pending-group');
+      li.appendChild(button(group.target.model_id + ' · ' + group.target.provider + ' · ' + KIND_LABELS[group.kind], 'btn small ghost pending-model', () => selectFromPending(group.target.provider, group.target.model_id)));
+      const items = element('ul', undefined, 'list');
+      group.items.forEach(({key, item}) => {
+        const row = element('li', item.label + ' ');
+        row.appendChild(button('Remove', 'btn small ghost', () => { pending.delete(key); invalidatePreview(); renderPending(); renderStrip(); }));
+        items.appendChild(row);
+      });
+      li.appendChild(items);
       pendingList.appendChild(li);
     });
-    pendingStatus.textContent = pending.size ? pending.size + ' pending change(s)' : 'No pending changes.';
+    pendingStatus.textContent = pending.size ? pending.size + ' pending change(s) in ' + groups.size + ' model(s)' : 'No pending changes.';
     pendingStatus.className = pending.size ? 'pill on' : 'pill';
   }
+  // Selects a pending model in the picker. Filters are widened only as far as needed to show it.
+  function selectFromPending(provider, model) {
+    const key = matchKey(provider, model);
+    if (!pairs.some(p => p.key === key)) providerFilter = '';
+    if (!allPairs().some(p => p.key === key)) { search.value = ''; kind.value = ''; match.value = ''; state.value = ''; }
+    selected = key;
+    render(true);
+    pendingDetails.open = true;
+    if (typeof strip.scrollIntoView === 'function') strip.scrollIntoView({block: 'start'});
+  }
   function queue(kind, change, label) {
-    pending.set(changeKey(kind, change.target, change.field), {kind, change, label});
+    pending.set(changeKey(kind, change.target, change.field, change.group), {kind, change, label});
     invalidatePreview(); renderPending();
   }
   function unqueue(kind, target, field) {
@@ -373,6 +414,40 @@
     }
     if (INT_FIELDS[field]) return Number(a) === Number(b);
     return a === b;
+  }
+
+  // ---- Background difference screening: silent, it only marks the picker ----
+  const SCREEN_MS = 10 * 60 * 1000;
+  // pairKey -> {count, fields}; only pairs with differences are stored.
+  let diffs = new Map(), screenRun = 0;
+  function diffText(count) { return count + (count === 1 ? ' difference' : ' differences'); }
+  // Each run schedules the next one; a run that was superseded stops the chain.
+  async function screenDiffs() {
+    const run = ++screenRun;
+    setTimeout(() => { if (run === screenRun) screenDiffs(); }, SCREEN_MS);
+    try {
+      const byKind = new Map();
+      pairMap(() => true).forEach(p => kindsFor(p).forEach(k => { if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(p); }));
+      const found = new Map();
+      for (const [k, list] of byKind) {
+        const section = await readSection(k);
+        if (run !== screenRun) return;
+        for (let i = 0; i < list.length; i += 512) {
+          const data = await plan(k, section.text, 'propose', list.slice(i, i + 512).map(p => ({provider: p.provider, model_id: p.model})));
+          if (run !== screenRun) return;
+          (data && Array.isArray(data.targets) ? data.targets : []).forEach(t => {
+            if (!t || t.error || !Array.isArray(t.proposals)) return;
+            const fields = t.proposals.filter(p => p && (p.status === 'missing' || p.status === 'differs')).map(p => p.field);
+            if (!fields.length) return;
+            const key = matchKey(t.provider, t.model_id), entry = found.get(key) || {count: 0, fields: []};
+            entry.count += fields.length; entry.fields.push(...fields); found.set(key, entry);
+          });
+        }
+      }
+      if (run !== screenRun) return;
+      diffs = new Map([...found].map(([key, e]) => [key, {count: e.count, fields: [...new Set(e.fields)]}]));
+      renderPicker(false);
+    } catch (_) { /* Screening never reports errors; the markers simply stay as they were. */ }
   }
 
   // ---- Selected model: aliases, core catalog, proposals per config section ----
@@ -472,6 +547,7 @@
         });
       }
       const coreID = upstream || (planned && planned.alias && planned.upstream) || pair.model;
+      v.coreID = coreID;
       if (!pair.provider.startsWith('openai-compatible-')) {
         v.coreChannel = CORE_CHANNELS[pair.provider.toLowerCase()] || pair.provider.toLowerCase();
         const list = await coreModels(v.coreChannel);
@@ -561,6 +637,8 @@
     modelInfo.appendChild(badge(p.creds.length + ' credential(s)', 'count'));
     const st = matchStatus(p.provider, p.model);
     modelInfo.appendChild(badge(MATCH_LABELS[st] || st, st));
+    const diff = diffs.get(p.key);
+    if (diff) modelInfo.appendChild(badge(diffText(diff.count), 'diff'));
     let aliasText = 'native model ID';
     const planned = currentPlan(v);
     if (v.alias) aliasText = 'global alias oauth.model-alias/' + v.alias.channel + ': ' + v.alias.names.join(' | ') + ' → ' + p.model + (v.alias.fork ? ' (fork: original also listed)' : '') + (v.alias.names.length > 1 ? ' (round-robin pool; vendor values not matched)' : '');
@@ -598,6 +676,8 @@
       });
       current.head.appendChild(switcher);
     }
+    const pinGroups = planned && Array.isArray(planned.pin_groups) ? planned.pin_groups.filter(g => g && typeof g.index === 'number') : [];
+    if (pinGroups.length) current.head.appendChild(pinBox(v, pinGroups));
     const lv = v.live && v.live.values ? v.live.values : {};
     const hasLive = Object.keys(lv).some(k => lv[k] !== undefined && lv[k] !== null);
     const refText = ref && ref.source ? 'models.dev ' + ref.provider_id + ' / ' + ref.model_id + ' · retrieved ' + ref.source.RetrievedAt : 'No exact models.dev match.';
@@ -638,6 +718,36 @@
     reset.disabled = !queued;
     box.appendChild(reset);
     return box;
+  }
+  // An API-key group without a models list serves the core default catalog, so its
+  // per-model settings cannot be stored. Pinning writes the catalog list into the group.
+  const PIN_TEXT = "This API-key group has no model list, so CLIProxyAPI serves its default catalog and per-model settings cannot be stored. Pin the list to edit this model: the group gets exactly today's default models; later catalog additions are not offered by this group until you remove the list again.";
+  function groupName(g) { return typeof g.name === 'string' && g.name ? g.name : 'group ' + g.index; }
+  function pinBox(v, groups) {
+    const box = element('div', undefined, 'pin-box');
+    box.appendChild(element('p', PIN_TEXT));
+    let choice = null;
+    if (groups.length > 1) {
+      choice = element('select');
+      choice.setAttribute('aria-label', 'API-key group to pin');
+      groups.forEach(g => { const o = element('option', groupName(g)); o.value = String(g.index); choice.appendChild(o); });
+      box.appendChild(choice);
+    }
+    box.appendChild(button('Pin model list', 'btn small', () => {
+      const group = choice && groups.find(g => String(g.index) === choice.value) || groups[0];
+      return pinModelList(v, group);
+    }));
+    return box;
+  }
+  // Queues the channel's CLIProxyAPI catalog list as the group's models; only the
+  // queued change is written, after the usual preview.
+  async function pinModelList(v, group) {
+    const list = await coreModels(v.coreChannel);
+    const ids = Array.isArray(list) ? [...new Set(list.map(m => m && typeof m.id === 'string' ? m.id : '').filter(Boolean))] : [];
+    if (!ids.includes(v.coreID)) { applyStatus.textContent = 'The CLIProxyAPI catalog for this channel is unavailable or does not list this model; the list cannot be pinned.'; return; }
+    const name = typeof group.name === 'string' && group.name ? group.name : String(group.index);
+    queue(v.kind, {target: v.target, field: 'models', group: group.index, value: ids, expect_absent: true}, v.pair.provider + ': pin model list of group ' + name + ' (' + ids.length + ' models)');
+    renderStrip();
   }
   function currentRow(r, spec, p, coreValue, vendorValue, v) {
     if (!p) {
@@ -840,7 +950,7 @@
       batches.forEach(b => {
         previewResult.appendChild(element('h3', 'Section ' + SECTION_PATHS[b.kind]));
         const list = element('ul', undefined, 'list');
-        b.diff.forEach(d => { total++; list.appendChild(element('li', d.path + ' · ' + fieldLabel(d.field) + ': ' + show(d.old) + ' → ' + (d.new === null ? 'removed' : show(d.new)))); });
+        b.diff.forEach(d => { total++; list.appendChild(element('li', d.path + ' · ' + fieldLabel(d.field) + ': ' + showField(d.field, d.old) + ' → ' + (d.new === null ? 'removed' : showField(d.field, d.new)))); });
         if (!b.diff.length) list.appendChild(element('li', 'No effective change (values are already set).'));
         previewResult.appendChild(list);
         b.warnings.forEach(w => previewResult.appendChild(element('p', 'Note: ' + w, 'hint')));
@@ -886,12 +996,25 @@
         let verified = false;
         try {
           const readback = await readSection(b.kind);
-          const check = await plan(b.kind, readback.text, 'apply', b.changes.map(c => c.delete ? {target: c.target, field: c.field, delete: true} : {target: c.target, field: c.field, value: c.value}));
-          verified = !!check && Array.isArray(check.diff) && check.diff.length === 0;
+          // Field changes: re-applying the same values must be a no-op. A pinned
+          // list cannot be pinned again, so it is checked by its inverse instead:
+          // the exact undo (or, after an unpin, the exact pin) must be applicable.
+          const fields = b.changes.filter(c => c.field !== 'models');
+          const lists = b.changes.filter(c => c.field === 'models');
+          verified = true;
+          if (fields.length) {
+            const check = await plan(b.kind, readback.text, 'apply', fields.map(c => c.delete ? {target: c.target, field: c.field, delete: true} : {target: c.target, field: c.field, value: c.value}));
+            verified = !!check && Array.isArray(check.diff) && check.diff.length === 0;
+          }
+          for (const c of lists) {
+            const inverse = c.delete ? {target: c.target, field: 'models', group: c.group, value: c.expect, expect_absent: true} : {target: c.target, field: 'models', group: c.group, delete: true, expect: c.value};
+            const check = await plan(b.kind, readback.text, 'apply', [inverse]);
+            verified = verified && !!check && Array.isArray(check.diff) && check.diff.length === 1;
+          }
         } catch (_) { verified = false; }
         allVerified = allVerified && verified;
-        b.diff.forEach(d => history.push({time: new Date().toISOString(), kind: b.kind, target: d.target, path: d.path, field: d.field, old: d.old, new: d.new, etag_before: etagBefore, etag_after: etagAfter, verified}));
-        b.changes.forEach(c => pending.delete(changeKey(b.kind, c.target, c.field)));
+        b.diff.forEach(d => history.push(Object.assign({time: new Date().toISOString(), kind: b.kind, target: d.target, path: d.path, field: d.field, old: d.old, new: d.new, etag_before: etagBefore, etag_after: etagAfter, verified}, d.field === 'models' ? pinOf(b, d) : {})));
+        b.changes.forEach(c => pending.delete(changeKey(b.kind, c.target, c.field, c.group)));
         if (!etagAfter && written < batches.length) {
           applyStatus.textContent = 'The core returned no ETag after writing ' + SECTION_PATHS[b.kind] + ', so the remaining sections were not written. Preview again.';
           break;
@@ -902,16 +1025,24 @@
       applyStatus.textContent = 'The write result is unknown after an error. Reload the page and review the values before retrying.';
     }
     clear(previewResult); renderPending(); renderHistory();
-    if (written) showModel();
+    if (written) { showModel(); screenDiffs(); }
   });
+  // A pinned model list is recorded with its group and ids; the history shows only the count.
+  function pinOf(b, d) {
+    const c = b.changes.find(x => x.field === 'models' && d.target && x.target.provider === d.target.provider && x.target.model_id === d.target.model_id && (typeof d.group !== 'number' || x.group === d.group));
+    return c && Array.isArray(c.value) ? {group: c.group, pinned: c.value} : {};
+  }
   function renderHistory() {
     clear(historyList);
     history.forEach(h => {
-      const li = element('li', h.time + ' · ' + h.path + ' · ' + fieldLabel(h.field) + ': ' + show(h.old) + ' → ' + (h.new === null ? 'removed' : show(h.new)) + (h.verified ? ' · read back' : ' · read-back mismatch') + ' ');
+      const li = element('li', h.time + ' · ' + h.path + ' · ' + fieldLabel(h.field) + ': ' + showField(h.field, h.old) + ' → ' + (h.new === null ? 'removed' : showField(h.field, h.new)) + (h.verified ? ' · read back' : ' · read-back mismatch') + ' ');
       li.appendChild(button('Queue undo', 'btn small ghost', () => {
         const change = {target: h.target, field: h.field};
-        if (h.new === null) change.expect_absent = true; else change.expect = h.new;
-        if (h.old === null) change.delete = true; else change.value = h.old;
+        if (Array.isArray(h.pinned)) { change.group = h.group; change.delete = true; change.expect = h.pinned; }
+        else {
+          if (h.new === null) change.expect_absent = true; else change.expect = h.new;
+          if (h.old === null) change.delete = true; else change.value = h.old;
+        }
         queue(h.kind, change, 'Undo: ' + changeLabel(h.target, h.field, change));
         applyStatus.textContent = 'Undo queued. Review and apply it like any other change.';
       }));

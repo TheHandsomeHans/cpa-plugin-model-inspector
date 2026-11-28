@@ -33,13 +33,14 @@ const button = (node, label) => findAll(node, x => x.tag === 'button' && x.textC
 const IDS = ['status', 'results', 'summary', 'search', 'provider-tabs', 'kind', 'state', 'match', 'refresh', 'more', 'result-count',
   'model-select', 'prev', 'next', 'model-info', 'strip',
   'reference-start', 'reference-check', 'reference-cancel', 'reference-status', 'reference-result', 'reference-provider', 'reference-model',
-  'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'preview-result', 'apply',
+  'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'pending-details', 'preview-result', 'apply',
   'backup', 'apply-status', 'history', 'export-history', 'key-box', 'key-input', 'key-submit',
   'import-file', 'import-panel', 'import-summary', 'import-backup', 'import-confirm', 'import-cancel', 'zoom-out', 'zoom-in', 'theme-toggle'];
 function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DISPLAY'}}), reply, throwsStorage = false, throwsWrite = false, downloads = null, picker = null, viewPrefs = null} = {}) {
   const nodes = Object.fromEntries(IDS.map(id => [id, new Node('div')]));
   nodes['import-backup'].checked = true;
-  const calls = [], timers = [];
+  // Short timers (polling, downloads) run through timers; the 10-minute screening chain goes to longTimers.
+  const calls = [], timers = [], longTimers = [];
   const root = new Node('html');
   const document = {getElementById: id => { assert.ok(nodes[id], id); return nodes[id]; }, createElement: tag => new Node(tag), body: new Node('body'), documentElement: root};
   // Only the view preference may be written; any other write is recorded and fails.
@@ -49,13 +50,13 @@ function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DI
     setItem: (key, value) => { if (key !== 'model-inspector.view') { badWrites.push(key); throw Error('storage write'); } if (throwsWrite) throw Error('quota'); viewStore[key] = value; storageWrites.push(value); },
     removeItem: () => { throw Error('storage write'); }};
   const fetch = async (url, options) => { calls.push({url, options}); return reply(url, options); };
-  const context = {document, localStorage, fetch, Date, Set, Map, Promise, Number, setTimeout: fn => timers.push(fn), showSaveFilePicker: picker};
+  const context = {document, localStorage, fetch, Date, Set, Map, Promise, Number, setTimeout: (fn, ms) => (ms >= 60000 ? longTimers : timers).push(fn), showSaveFilePicker: picker};
   if (downloads) {
     context.Blob = class { constructor(parts) { downloads.push(parts.join('')); } };
     context.URL = {createObjectURL: () => 'blob:test', revokeObjectURL: () => {}};
   }
   vm.runInNewContext(script, context, {filename: 'resource.js'});
-  return {nodes, calls, timers, root, viewStore, storageWrites, badWrites};
+  return {nodes, calls, timers, longTimers, root, viewStore, storageWrites, badWrites};
 }
 const ok = data => async () => ({ok: true, status: 200, json: async () => data});
 const reply = (data, status = 200, headers = {}) => ({ok: status >= 200 && status < 300, status, headers: {get: name => headers[name.toLowerCase()] || null},
@@ -80,6 +81,8 @@ const actions = calls => calls.filter(c => /model-inspector\/(inventory|matches|
 const choose = async (n, provider, model) => { n['model-select'].value = provider + '\u0000' + model; n['model-select'].fire('change'); await settle(); };
 const cardText = (n, i) => text(n.strip.children[i]);
 const optionCount = select => findAll(select, x => x.tag === 'option').length;
+// Change rows of the grouped pending list: plain list items; group rows carry the 'pending-group' class.
+const changeRows = list => findAll(list, x => x.tag === 'li' && x.className === '');
 const tab = (n, label) => findAll(n['provider-tabs'], x => x.tag === 'button' && text(x).includes(label))[0];
 
 async function run() {
@@ -195,6 +198,9 @@ async function run() {
   await saveChecks();
   await visionChecks();
   await liveChecks();
+  await pendingGroupChecks();
+  await screenChecks();
+  await pinChecks();
   const many = setup({reply: server({inventory: {credentials: [{credential_id: 'id', provider: 'p', auth_kind: 'api_key', models_state: 'known', models: Array.from({length: 505}, (_, i) => 'model-' + i)}]}})});
   await settle(); assert.equal(optionCount(many.nodes['model-select']), 505);
   const initialMs = Number(process.hrtime.bigint() - start) / 1e6;
@@ -333,7 +339,8 @@ async function aliasChecks() {
   };
   const x = setup({reply: server({inventory, extra})});
   await settle();
-  assert.deepEqual(planBodies[0].targets, [{provider: 'claude', model_id: 'my-sonnet', match_id: 'claude-sonnet-x'}]);
+  // The background screening sends its own plan for the same pair; the selected model is the one with match_id.
+  assert.deepEqual(planBodies.find(b => b.targets[0].match_id).targets, [{provider: 'claude', model_id: 'my-sonnet', match_id: 'claude-sonnet-x'}]);
   assert.match(text(x.nodes['model-info']), /global alias oauth\.model-alias\/claude: claude-sonnet-x → my-sonnet \(fork: original also listed\)/);
   assert.match(cardText(x.nodes, 0), /Context window not set · CLIProxyAPI default: 1000000/);
   assert.match(cardText(x.nodes, 1), /anthropic \/ claude-sonnet-x.*Context window +900,000/);
@@ -404,19 +411,19 @@ async function correctionChecks() {
   const byLabel = label => findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === label)[0];
   const contextInput = () => byLabel('New Context window');
   contextInput().value = '128000'; contextInput().fire('change');
-  assert.equal(n.pending.children.length, 1); assert.match(n['pending-status'].textContent, /1 pending/);
+  assert.equal(changeRows(n.pending).length, 1); assert.match(n['pending-status'].textContent, /1 pending/);
   const old = findAll(n.strip, node => node.tag === 'del')[0];
   assert.equal(old.className, 'old'); assert.equal(old.textContent, 'not set');
   assert.match(cardText(n, 0), /→ 128000/);
   button(n.strip, '↺ Revert').fire('click');
-  assert.equal(n.pending.children.length, 0); assert.equal(findAll(n.strip, node => node.tag === 'del').length, 0);
+  assert.equal(changeRows(n.pending).length, 0); assert.equal(findAll(n.strip, node => node.tag === 'del').length, 0);
   contextInput().value = 'abc'; contextInput().fire('change');
-  assert.equal(n.pending.children.length, 0); assert.match(n['apply-status'].textContent, /whole number/);
+  assert.equal(changeRows(n.pending).length, 0); assert.match(n['apply-status'].textContent, /whole number/);
   contextInput().value = '128000'; contextInput().fire('change');
   // Setting the configured value again unqueues.
   const nameInput = byLabel('New Display name');
-  nameInput.value = 'New'; nameInput.fire('change'); assert.equal(n.pending.children.length, 2);
-  byLabel('New Display name').value = 'Old'; byLabel('New Display name').fire('change'); assert.equal(n.pending.children.length, 1);
+  nameInput.value = 'New'; nameInput.fire('change'); assert.equal(changeRows(n.pending).length, 2);
+  byLabel('New Display name').value = 'Old'; byLabel('New Display name').fire('change'); assert.equal(changeRows(n.pending).length, 1);
 
   // Meta Sync in overwrite mode blocks the preview; a failing plugin list blocks too.
   const plansBefore = planCalls.length;
@@ -445,7 +452,7 @@ async function correctionChecks() {
   assert.equal(puts[0].headers['If-Match'], '"e1"');
   assert.equal(puts[0].body, '[{"candidate":12345678901234567890,"k":"' + SENTINEL + '"}]');
   assert.match(n['apply-status'].textContent, /Saved and read back/);
-  assert.equal(n.pending.children.length, 0);
+  assert.equal(changeRows(n.pending).length, 0);
   assert.equal(n.history.children.length, 1); assert.match(text(n.history), /read back/);
 
   // Undo is queued with a precondition and goes through preview again; a stale ETag stops it.
@@ -457,7 +464,7 @@ async function correctionChecks() {
   assert.deepEqual(undo, {target: {provider: 'openai-compatible-acme', model_id: 'm1'}, field: 'max-context-length', expect: 128000, delete: true});
   await n.apply.fire('click'); await settle();
   assert.match(n['apply-status'].textContent, /changed after the preview.*not written/);
-  assert.equal(n.history.children.length, 1); assert.equal(n.pending.children.length, 1);
+  assert.equal(n.history.children.length, 1); assert.equal(changeRows(n.pending).length, 1);
 
   // Vendor value button and modality checkboxes queue with preconditions.
   n['clear-pending'].fire('click');
@@ -565,7 +572,8 @@ async function familyChecks() {
   const x = setup({reply: server({inventory, extra})});
   await settle();
   const n = x.nodes;
-  assert.deepEqual(bodies.slice(-2).map(b => b.kind), ['claude-api-key', 'oauth-settings']); // again after the match results arrive
+  // Both sections are planned for the selected model (the screening adds more plans of the same kinds).
+  assert.deepEqual([...new Set(bodies.map(b => b.kind))].sort(), ['claude-api-key', 'oauth-settings']);
   assert.match(cardText(n, 0), /Settings in claude API-key group/);
   assert.match(text(n['model-info']), /Config entry: api-keys\.claude\[0\]\.models\[name=sonnet-x\]/);
   const by = label => findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === label)[0];
@@ -576,7 +584,7 @@ async function familyChecks() {
   assert.equal(by('Dynamic budget (-1)').checked, true);
   by('Dynamic budget (-1)').checked = false; by('Dynamic budget (-1)').fire('change');
   by('Thinking can be turned off (0)').checked = true; by('Thinking can be turned off (0)').fire('change');
-  const queued = () => findAll(n.pending, node => node.tag === 'li').map(li => li.textContent.trim());
+  const queued = () => changeRows(n.pending).map(li => li.textContent.trim());
   assert.deepEqual(queued(), ['claude / sonnet-x: Thinking budget max → 32000', 'claude / sonnet-x: Dynamic budget (-1) → remove', 'claude / sonnet-x: Thinking can be turned off (0) → yes']);
   // "Use all vendor values" queues every missing or differing proposal; reset clears this model.
   button(n.strip, 'Use all vendor values').fire('click');
@@ -613,7 +621,7 @@ async function thinkingSeedChecks() {
   assert.match(cardText(n, 1), /Thinking budget min +2,048 +Thinking budget max +128,000/);
   const max = findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'New Thinking budget max')[0];
   max.value = '32000'; max.fire('change');
-  const queued = findAll(n.pending, node => node.tag === 'li').map(li => li.textContent.trim()).sort();
+  const queued = changeRows(n.pending).map(li => li.textContent.trim()).sort();
   assert.deepEqual(queued, [
     'claude / opus-y: Thinking budget max → 32000',
     'claude / opus-y: Thinking budget min → 1024 (copied from CLIProxyAPI catalog)',
@@ -818,7 +826,7 @@ async function visionChecks() {
   assert.equal(vision().checked, true);
   assert.match(text(n.pending), /Input types → text, image/);
   vision().checked = false; vision().fire('change');
-  assert.equal(n.pending.children.length, 0); assert.equal(vision().checked, false);
+  assert.equal(changeRows(n.pending).length, 0); assert.equal(vision().checked, false);
   // Other providers: read-only, with the reason.
   const claudeExtra = async (url, options) => {
     if (url === '/v8/management/config/api-keys/claude' && options.method === 'GET') return reply('[]', 200, {etag: '"c"'});
@@ -879,6 +887,174 @@ async function liveChecks() {
   assert.ok(!cardText(failing.nodes, 1).includes('Live Name'));
   assert.equal(failing.nodes['apply-status'].textContent, '');
   assert.equal(optionCount(failing.nodes['model-select']), 2);
+}
+
+const planCount = x => x.calls.filter(c => c.url.endsWith('/plan')).length;
+const screenInventory = {credentials: [
+  {credential_id: 'c1', provider: 'claude', auth_kind: 'api_key', models_state: 'known', models: ['m-a', 'm-b']},
+  {credential_id: 'c2', provider: 'openai-compatible-acme', auth_kind: 'api_key', models_state: 'known', models: ['m1']}]};
+// m-a: equal; m-b: one missing; m1: missing and differs (unavailable is not a difference).
+const screenProposals = model => model === 'm-a' ? [{field: 'max-context-length', current_present: true, current: 1000, proposed: 1000, status: 'equal'}]
+  : model === 'm-b' ? [{field: 'max-context-length', current_present: false, proposed: 1000, status: 'missing'}]
+  : [{field: 'max-context-length', current_present: false, proposed: 1000, status: 'missing'}, {field: 'display-name', current_present: true, current: 'a', proposed: 'b', status: 'differs'}, {field: 'output-limit', current_present: false, status: 'unavailable'}];
+const screenExtra = async (url, options) => {
+  if (url === '/v8/management/config/api-keys/claude' || url === '/v8/management/config/api-keys/openai-compatibility') {
+    if (options.method === 'GET') return reply('[]', 200, {etag: '"s"'});
+  }
+  if (url.endsWith('/plan')) {
+    const body = JSON.parse(options.body);
+    return reply({targets: body.targets.map(t => ({provider: t.provider, model_id: t.model_id, path: 'p', match_status: 'not_found', proposals: screenProposals(t.model_id)}))});
+  }
+  return undefined;
+};
+
+// Grouped pending list: a header selects its model, widening the filters only as needed.
+async function pendingGroupChecks() {
+  const x = setup({reply: server({inventory: screenInventory, extra: screenExtra})});
+  await settle();
+  const n = x.nodes;
+  await choose(n, 'claude', 'm-b');
+  button(n.strip, 'Use all vendor values').fire('click');
+  await choose(n, 'openai-compatible-acme', 'm1');
+  button(n.strip, 'Use all vendor values').fire('click');
+  const headers = () => findAll(n.pending, node => node.tag === 'button' && node.className === 'btn small ghost pending-model');
+  assert.deepEqual(headers().map(h => h.textContent), ['m-b · claude · claude API-key group', 'm1 · openai-compatible-acme · OpenAI-compatible group']);
+  assert.equal(changeRows(n.pending).length, 3);
+  assert.equal(n['pending-status'].textContent, '3 pending change(s) in 2 model(s)');
+  // Hide the models, then select m-b from its header.
+  n.search.value = 'zzz'; n.search.fire('input'); await settle();
+  assert.equal(optionCount(n['model-select']), 0);
+  n.strip.scrollIntoView = () => { x.scrolled = true; };
+  n['pending-details'].open = false;
+  headers()[0].fire('click'); await settle();
+  assert.equal(n.search.value, ''); assert.equal(n['pending-details'].open, true); assert.equal(x.scrolled, true);
+  assert.equal(n['model-select'].value, 'claude\u0000m-b');
+  assert.match(text(n['model-info']), /m-b/);
+  // Hidden by the provider tab: the tab is cleared, the search stays.
+  tab(n, 'OpenAI-compatible').fire('click'); await settle();
+  headers()[0].fire('click'); await settle();
+  assert.equal(n['provider-tabs'].children[0].attributes['aria-selected'], 'true');
+  assert.equal(n['model-select'].value, 'claude\u0000m-b');
+}
+
+// Background screening marks pairs with differences; failures and timers stay silent.
+async function screenChecks() {
+  const x = setup({reply: server({inventory: screenInventory, extra: screenExtra})});
+  await settle();
+  const n = x.nodes;
+  const options = () => findAll(n['model-select'], o => o.tag === 'option');
+  const marked = options().filter(o => o.className === 'has-diff');
+  assert.deepEqual(marked.map(o => o.textContent), [
+    '● m-b   ·   claude   ·   not yet matched   ·   1 difference',
+    '● m1   ·   acme (OpenAI-compatible)   ·   not yet matched   ·   2 differences']);
+  assert.equal(options().find(o => o.value === 'claude\u0000m-a').className, '');
+  assert.match(n['model-select'].children[0].label, /^claude — 2 model\(s\) · 1 with differences$/);
+  assert.match(n['model-select'].children[1].label, /^acme \(OpenAI-compatible\) — 1 model\(s\) · 1 with differences$/);
+  assert.equal(findAll(tab(n, 'claude'), node => node.className === 'diff-dot').length, 1);
+  assert.equal(findAll(tab(n, 'OpenAI-compatible'), node => node.className === 'diff-dot').length, 1);
+  // The With-differences filter keeps only the marked pairs.
+  n.match.value = 'diff'; n.match.fire('change');
+  assert.deepEqual(options().map(o => o.value), ['claude\u0000m-b', 'openai-compatible-acme\u0000m1']);
+  n.match.value = ''; n.match.fire('change');
+  assert.equal(optionCount(n['model-select']), 3);
+  await choose(n, 'openai-compatible-acme', 'm1');
+  assert.equal(findAll(n['model-info'], node => node.className === 'badge diff')[0].textContent, '2 differences');
+  // Screening is only one background read per section; the picker keeps its selection.
+  assert.equal(n['model-select'].value, 'openai-compatible-acme\u0000m1');
+
+  // A failing plan changes no status line and leaves the picker unmarked.
+  const failing = setup({reply: server({inventory: screenInventory, extra: async (url, options) => url.endsWith('/plan') ? reply({error: 'boom'}, 500) : screenExtra(url, options)})});
+  await settle();
+  const f = failing.nodes;
+  assert.match(f.status.textContent, /Completeness and access capabilities are unknown/);
+  assert.equal(f['apply-status'].textContent, '');
+  assert.equal(f['pending-status'].textContent, '', 'screening must not write the pending status');
+  assert.equal(findAll(f['model-select'], o => o.className === 'has-diff').length, 0);
+  assert.equal(f['result-count'].textContent, '1 / 3');
+
+  // Every pass schedules one 10-minute timer; short timers are not used for it.
+  const timed = setup({reply: server({inventory: screenInventory, extra: screenExtra})});
+  await settle();
+  assert.equal(timed.longTimers.length, 1); assert.equal(timed.timers.length, 0);
+  const before = planCount(timed);
+  timed.longTimers.shift()(); await settle();
+  assert.ok(planCount(timed) > before, 'timer runs a screening pass');
+  assert.equal(timed.longTimers.length, 1, 'the next pass is scheduled');
+  // A reload supersedes the running chain: its old timer does nothing.
+  await timed.nodes.refresh.fire('click'); await settle();
+  assert.equal(timed.longTimers.length, 2);
+  const stalePlans = planCount(timed);
+  timed.longTimers.shift()(); await settle();
+  assert.equal(planCount(timed), stalePlans, 'superseded timer must not screen');
+  assert.equal(timed.longTimers.length, 1, 'superseded timer must not reschedule');
+  timed.longTimers.shift()(); await settle();
+  assert.equal(timed.longTimers.length, 1);
+}
+
+// Pinning: an API-key group without a list shows the pin box; the catalog list is queued
+// per group, applied with expect_absent, and undone with delete plus the pinned ids.
+async function pinChecks() {
+  const inventory = {credentials: [{credential_id: 'g1', provider: 'claude', auth_kind: 'api_key', models_state: 'known', models: ['pin-me']}]};
+  const make = (overrides = {}) => {
+    const state = Object.assign({pinned: false, catalog: {models: [{id: 'pin-me'}, {id: 'other-x'}, {id: ''}, {id: 'pin-me'}]}, pinGroups: [{index: 0, name: 'primary'}, {index: 1}], applies: []}, overrides);
+    const extra = async (url, options) => {
+      if (url === '/v8/management/plugins') return reply({plugins: []});
+      if (url === '/v8/management/config/api-keys/claude') {
+        if (options.method === 'PUT') { state.pinned = true; return reply({status: 'ok'}, 200, {etag: '"pin2"'}); }
+        return reply('[]', 200, {etag: '"pin"'});
+      }
+      if (url === '/v8/management/routing/model-definitions/claude') return state.catalog === null ? reply({}, 502) : reply(state.catalog);
+      if (url.endsWith('/plan')) {
+        const body = JSON.parse(options.body);
+        if (body.action === 'apply') {
+          state.applies.push(body);
+          const writing = body.changes.some(c => c.expect_absent || c.expect !== undefined);
+          return reply({section_json: '[]', diff: writing ? body.changes.map(c => ({target: c.target, path: 'p', field: c.field, group: c.group, old: null, new: c.delete ? null : Array.isArray(c.value) ? c.value.length : c.value})) : [], warnings: []});
+        }
+        return reply({targets: body.targets.map(t => Object.assign({provider: t.provider, model_id: t.model_id, path: 'api-keys.claude[0]', match_status: 'not_found', proposals: []}, state.pinned ? {} : {pin_groups: state.pinGroups}))});
+      }
+      return undefined;
+    };
+    const x = setup({reply: server({inventory, matches: noMatches, extra})});
+    return {x, state, box: () => findAll(x.nodes.strip, node => node.className === 'pin-box')[0]};
+  };
+
+  const {x, state, box} = make();
+  await settle();
+  const n = x.nodes;
+  assert.ok(box(), 'pin box shown');
+  assert.match(text(box()), /This API-key group has no model list, so CLIProxyAPI serves its default catalog/);
+  const choice = findAll(box(), node => node.tag === 'select')[0];
+  assert.deepEqual(choice.children.map(o => o.textContent), ['primary', 'group 1']);
+  choice.value = '1';
+  button(box(), 'Pin model list').fire('click'); await settle();
+  assert.deepEqual(changeRows(n.pending).map(li => li.textContent.trim()), ['claude: pin model list of group 1 (2 models)']);
+  assert.equal(findAll(n.pending, node => node.className === 'btn small ghost pending-model')[0].textContent, 'pin-me · claude · claude API-key group');
+  await n.preview.fire('click'); await settle();
+  assert.deepEqual(state.applies[state.applies.length - 1].changes, [{target: {provider: 'claude', model_id: 'pin-me'}, field: 'models', group: 1, value: ['pin-me', 'other-x'], expect_absent: true}]);
+  // Apply: the read-back carries the group; the pin box goes away once the list is stored.
+  await n.apply.fire('click'); await settle();
+  assert.match(n['apply-status'].textContent, /Saved and read back/);
+  assert.equal(box(), undefined);
+  assert.match(text(n.history), /Model list: not set → 2 models · read back/);
+  // Undo removes that group's list by its pinned ids.
+  button(n.history, 'Queue undo').fire('click');
+  await n.preview.fire('click'); await settle();
+  assert.deepEqual(state.applies[state.applies.length - 1].changes, [{target: {provider: 'claude', model_id: 'pin-me'}, field: 'models', group: 1, delete: true, expect: ['pin-me', 'other-x']}]);
+
+  // A catalog that does not list the model blocks the pin.
+  const missing = make({catalog: {models: [{id: 'other-x'}]}});
+  await settle();
+  button(missing.box(), 'Pin model list').fire('click'); await settle();
+  assert.match(missing.x.nodes['apply-status'].textContent, /unavailable or does not list this model; the list cannot be pinned/);
+  assert.equal(changeRows(missing.x.nodes.pending).length, 0);
+  // An unreachable catalog blocks it too, and a single group needs no selector.
+  const unreachable = make({catalog: null, pinGroups: [{index: 0}]});
+  await settle();
+  assert.equal(findAll(unreachable.box(), node => node.tag === 'select').length, 0);
+  button(unreachable.box(), 'Pin model list').fire('click'); await settle();
+  assert.match(unreachable.x.nodes['apply-status'].textContent, /cannot be pinned/);
+  assert.equal(changeRows(unreachable.x.nodes.pending).length, 0);
 }
 
 run().catch(err => { process.stderr.write(String(err.stack || err)); process.exitCode = 1; });

@@ -164,5 +164,5 @@ $version = '0.2.0'
 
 - The page verifies saved values. That the core applies them after its asynchronous reload is verified on the test core only.
 - Cores without the optional [auth_kind patch](patches/cliproxyapi-auth-kind.patch) show API-key connections as "Unknown". Editing OpenAI-compatible providers still works.
-- A model listed in several API-key groups of the same provider, or not listed in any, is not editable (adding a model entry would change routing).
+- A model listed in several API-key groups of the same provider is not editable. A group without a `models` list needs "Pin model list" first; this freezes the group at today's default models.
 - Vendor values are used only for an exact models.dev match at a first party (letter case may differ). Ambiguous or similar IDs stay suggestions. You can still type values yourself.

@@ -38,7 +38,7 @@ func TestVisualFixture(t *testing.T) {
 		map[string]any{"id": "fixture-oauth-1", "auth_index": "fixture-1", "provider": "example-oauth", "auth_kind": "oauth", "models": models},
 		map[string]any{"id": "fixture-api-1", "auth_index": "fixture-2", "provider": "openai-compatible-example", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model", "my-chat"}},
 		map[string]any{"id": "fixture-oauth-2", "auth_index": "fixture-3", "provider": "claude", "auth_kind": "oauth", "models": []string{"chat-mini", "my-alias"}},
-		map[string]any{"id": "fixture-api-2", "auth_index": "fixture-4", "provider": "claude", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model"}},
+		map[string]any{"id": "fixture-api-2", "auth_index": "fixture-4", "provider": "claude", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model", "opus-z"}},
 	}})
 	p, err := New(func(method string, _ []byte) (json.RawMessage, error) {
 		switch method {
@@ -69,7 +69,7 @@ func TestVisualFixture(t *testing.T) {
 	sections := map[string][]byte{
 		"api-keys/openai-compatibility": []byte(`[{"name":"example","base-url":"https://provider.invalid/v1","api-key-entries":[{"api-key":"synthetic-visual-key","auth_index":"fx-openai"}],"models":[{"name":"chat-mini","display-name":"Old Name"},{"name":"budget-model"},{"name":"chat-mini","alias":"my-chat"}]}]`),
 		"oauth/model-alias":             []byte(`{"claude":[{"name":"chat-mini","alias":"my-alias","fork":true}]}`),
-		"api-keys/claude":               []byte(`[{"name":"anthropic","keys":[{"api-key":"synthetic-visual-claude-key","auth_index":"fx-claude"}],"models":[{"name":"chat-mini","thinking":{"min":1024,"max":32000,"dynamic-allowed":true}},{"name":"budget-model","display-name":"Budget"}]}]`),
+		"api-keys/claude":               []byte(`[{"name":"anthropic","keys":[{"api-key":"synthetic-visual-claude-key","auth_index":"fx-claude"}],"models":[{"name":"chat-mini","thinking":{"min":1024,"max":32000,"dynamic-allowed":true}},{"name":"budget-model","display-name":"Budget"}]},{"name":"default-group","keys":[{"api-key":"synthetic-visual-claude-key-2","auth_index":"fx-claude2"}]}]`),
 	}
 	configYAML := []byte("api-keys:\n  openai-compatibility:\n    - name: example\n      api-key-entries:\n        - api-key: synthetic-visual-key\nrouting:\n  strategy: round-robin\n")
 	revision := 1
@@ -132,7 +132,7 @@ func TestVisualFixture(t *testing.T) {
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprint(w, `{"channel":"claude","models":[{"id":"chat-mini","display_name":"Chat Mini (core)","context_length":150000,"max_completion_tokens":32000,"supportedInputModalities":["TEXT","IMAGE"],"thinking":{"levels":["low","medium","high"]}},{"id":"budget-model","display_name":"Budget (core)","context_length":200000,"max_completion_tokens":64000,"thinking":{"min":1024,"max":64000,"zero_allowed":true}}]}`)
+		fmt.Fprint(w, `{"channel":"claude","models":[{"id":"chat-mini","display_name":"Chat Mini (core)","context_length":150000,"max_completion_tokens":32000,"supportedInputModalities":["TEXT","IMAGE"],"thinking":{"levels":["low","medium","high"]}},{"id":"budget-model","display_name":"Budget (core)","context_length":200000,"max_completion_tokens":64000,"thinking":{"min":1024,"max":64000,"zero_allowed":true}},{"id":"opus-z","display_name":"Opus Z (core)","context_length":400000,"max_completion_tokens":64000,"thinking":{"min":1024,"max":64000}}]}`)
 	})
 	// Stand-in for the core's api-call proxy: answers models lists for the fixture credentials only.
 	mux.HandleFunc("/v8/management/requests/api-call", func(w http.ResponseWriter, r *http.Request) {

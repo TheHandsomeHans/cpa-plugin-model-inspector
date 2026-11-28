@@ -484,3 +484,136 @@ func TestProposeBudget(t *testing.T) {
 		}
 	}
 }
+
+func groupIndex(i int) *int { return &i }
+
+func pin(model string, group int, names ...any) Change {
+	return Change{Target: claude(model), Field: FieldModels, Value: names, Group: groupIndex(group)}
+}
+
+func TestPinModels(t *testing.T) {
+	s := decode(t, `[{"api-key":"SENTINEL-KEY-9","base-url":"https://example.invalid"},{"api-key":"SENTINEL-KEY-8","models":[{"name":"x"}]}]`)
+	before := clone(s)
+	cand, diff, err := Apply(KindClaude, s, []Change{pin("c1", 0, "c1", "c2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diff) != 1 || diff[0].Path != "api-keys.claude[0].models" || diff[0].Field != FieldModels || diff[0].Old != nil || diff[0].New != 2 {
+		t.Fatalf("diff: %+v", diff)
+	}
+	raw, _ := json.Marshal(cand)
+	if out := string(raw); !strings.Contains(out, `"models":[{"name":"c1"},{"name":"c2"}]`) || !strings.Contains(out, "SENTINEL-KEY-9") || !strings.Contains(out, "SENTINEL-KEY-8") {
+		t.Fatalf("candidate: %s", out)
+	}
+	if !reflect.DeepEqual(s, before) {
+		t.Fatal("input section was modified")
+	}
+	undone, udiff, err := Apply(KindClaude, cand, []Change{{Target: claude("c1"), Field: FieldModels, Delete: true, Expect: []any{"c1", "c2"}, Group: groupIndex(0)}})
+	if err != nil || !reflect.DeepEqual(undone, before) || len(udiff) != 1 || udiff[0].Old != 2 || udiff[0].New != nil {
+		t.Fatalf("undo: %v %+v", err, udiff)
+	}
+	// Pinning an empty list is allowed too: it is the same state as no list.
+	if _, _, err := Apply(KindClaude, s, []Change{pin("c1", 0, "c1")}); err != nil {
+		t.Fatal(err)
+	}
+	s2 := decode(t, `[{"api-key":"K","models":[]}]`)
+	if _, _, err := Apply(KindClaude, s2, []Change{pin("c1", 0, "c1")}); err != nil {
+		t.Fatalf("empty list: %v", err)
+	}
+}
+
+func TestPinModelsWithFieldChangeInSameBatch(t *testing.T) {
+	s := decode(t, `[{"api-key":"K","base-url":"https://example.invalid"}]`)
+	cand, diff, err := Apply(KindClaude, s, []Change{
+		{Target: claude("c1"), Field: FieldDisplayName, Value: "C One"},
+		pin("c1", 0, "c1"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diff) != 2 {
+		t.Fatalf("diff: %+v", diff)
+	}
+	raw, _ := json.Marshal(cand)
+	if out := string(raw); !strings.Contains(out, `"models":[{"display-name":"C One","name":"c1"}]`) {
+		t.Fatalf("candidate: %s", out)
+	}
+	// Model pins are processed first, so the model list is unpinned in a batch
+	// of its own, after the display name on the entry is removed.
+	named, _, err := Apply(KindClaude, cand, []Change{{Target: claude("c1"), Field: FieldDisplayName, Delete: true, Expect: "C One"}})
+	if err != nil {
+		t.Fatalf("undo display-name: %v", err)
+	}
+	undone, _, err := Apply(KindClaude, named, []Change{{Target: claude("c1"), Field: FieldModels, Delete: true, Expect: []any{"c1"}, Group: groupIndex(0)}})
+	if err != nil || !reflect.DeepEqual(undone, s) {
+		t.Fatalf("undo: %v", err)
+	}
+	if _, _, err := Apply(KindClaude, cand, []Change{{Target: claude("c1"), Field: FieldModels, Delete: true, Expect: []any{"c1"}, Group: groupIndex(0)}}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("unpin with a field left on the entry: %v", err)
+	}
+}
+
+func TestPinModelsRefused(t *testing.T) {
+	s := decode(t, `[{"api-key":"K1","models":[{"name":"x"}]},{"api-key":"K2"}]`)
+	for _, tc := range []struct {
+		name    string
+		kind    Kind
+		section any
+		change  Change
+		want    error
+	}{
+		{"models exist", KindClaude, s, pin("x", 0, "y"), ErrPrecondition},
+		{"codex", KindCodex, decode(t, `[{"api-key":"K"}]`), Change{Target: Target{Provider: "codex", ModelID: "m"}, Field: FieldModels, Value: []any{"m"}, Group: groupIndex(0)}, ErrInvalid},
+		{"openai", KindOpenAI, decode(t, openAISection), Change{Target: openai("m1"), Field: FieldModels, Value: []any{"m"}, Group: groupIndex(0)}, ErrInvalid},
+		{"oauth", KindOAuth, decode(t, oauthSection), Change{Target: Target{Provider: "codex", ModelID: "gpt-x"}, Field: FieldModels, Value: []any{"m"}, Group: groupIndex(0)}, ErrInvalid},
+		{"wrong provider", KindClaude, decode(t, `[{"api-key":"K"}]`), Change{Target: Target{Provider: "gemini", ModelID: "m"}, Field: FieldModels, Value: []any{"m"}, Group: groupIndex(0)}, ErrInvalid},
+		{"no group", KindClaude, decode(t, `[{"api-key":"K"}]`), Change{Target: claude("m"), Field: FieldModels, Value: []any{"m"}}, ErrInvalid},
+		{"group out of range", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 1, "m"), ErrInvalid},
+		{"group not object", KindClaude, decode(t, `["K"]`), pin("m", 0, "m"), ErrInvalid},
+		{"models not a list", KindClaude, decode(t, `[{"api-key":"K","models":"x"}]`), pin("m", 0, "m"), ErrPrecondition},
+		{"empty list", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 0), ErrInvalid},
+		{"duplicate", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 0, "a", "a"), ErrInvalid},
+		{"non-string", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 0, "a", 1.0), ErrInvalid},
+		{"empty name", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 0, " "), ErrInvalid},
+		{"control char", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 0, "a\nb"), ErrInvalid},
+		{"too long", KindClaude, decode(t, `[{"api-key":"K"}]`), pin("m", 0, strings.Repeat("a", 257)), ErrInvalid},
+		{"delete with value", KindClaude, decode(t, `[{"api-key":"K","models":[{"name":"m"}]}]`), Change{Target: claude("m"), Field: FieldModels, Delete: true, Value: []any{"m"}, Expect: []any{"m"}, Group: groupIndex(0)}, ErrInvalid},
+		{"delete without absent list", KindClaude, decode(t, `[{"api-key":"K"}]`), Change{Target: claude("m"), Field: FieldModels, Delete: true, Expect: []any{"m"}, Group: groupIndex(0)}, ErrPrecondition},
+	} {
+		if _, _, err := Apply(tc.kind, tc.section, []Change{tc.change}); !errors.Is(err, tc.want) {
+			t.Fatalf("%s: got %v want %v", tc.name, err, tc.want)
+		}
+	}
+	if _, _, err := Apply(KindClaude, s, []Change{pin("x", 0, "y")}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("existing list overwritten: %v", err)
+	}
+}
+
+func TestUnpinRefusedWhenListEdited(t *testing.T) {
+	s := decode(t, `[{"api-key":"K"}]`)
+	cand, _, err := Apply(KindClaude, s, []Change{pin("c1", 0, "c1", "c2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := Apply(KindClaude, cand, []Change{{Target: claude("c1"), Field: FieldModels, Value: []any{"c1"}, Group: groupIndex(0)}}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("existing list overwritten: %v", err)
+	}
+	for _, expect := range []any{[]any{"c1"}, []any{"c2", "c1"}, []any{"c1", "c2", "c3"}, "c1"} {
+		_, _, err := Apply(KindClaude, cand, []Change{{Target: claude("c1"), Field: FieldModels, Delete: true, Expect: expect, Group: groupIndex(0)}})
+		if !errors.Is(err, ErrPrecondition) && !errors.Is(err, ErrInvalid) {
+			t.Fatalf("expect %v: %v", expect, err)
+		}
+	}
+	// A hand-edited entry with extra keys is not the list that was pinned.
+	cand2 := decode(t, `[{"api-key":"K","models":[{"name":"c1","alias":"a"}]}]`)
+	if _, _, err := Apply(KindClaude, cand2, []Change{{Target: claude("c1"), Field: FieldModels, Delete: true, Expect: []any{"c1"}, Group: groupIndex(0)}}); !errors.Is(err, ErrPrecondition) {
+		t.Fatalf("extra key: %v", err)
+	}
+}
+
+func TestPinModelsOncePerGroup(t *testing.T) {
+	s := decode(t, `[{"api-key":"K"}]`)
+	if _, _, err := Apply(KindClaude, s, []Change{pin("c1", 0, "c1"), pin("c2", 0, "c2")}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("two pins: %v", err)
+	}
+}

@@ -31,7 +31,7 @@
 <div id="preview-result"></div>
 <div class="toolbar"><button id="apply" type="button" class="btn primary" disabled>Apply previewed changes</button></div>
 <p id="apply-status" class="statusline" role="status" aria-live="polite"></p>
-<details class="fold"><summary>Pending list and session history</summary>
+<details class="fold" id="pending-details"><summary>Pending list and session history</summary>
 <ul id="pending" class="list"></ul>
 <h3>Changes in this session</h3>
 <ul id="history" class="list"></ul>
@@ -44,7 +44,7 @@
 <div id="provider-tabs" class="tabs" role="tablist" aria-label="Providers"></div>
 <label class="search"><span class="sr">Search model or provider</span><input id="search" type="search" autocomplete="off" placeholder="Search models or providers"></label>
 <label class="compact">Auth<select id="kind"><option value="">All</option><option value="oauth">OAuth</option><option value="api_key">API key</option><option value="unknown">Unknown</option></select></label>
-<label class="compact">Match<select id="match"><option value="">All</option><option value="exact">Matched</option><option value="ambiguous">Ambiguous</option><option value="candidate">Suggestion only</option><option value="not_found">No entry</option><option value="pending">Not yet matched</option></select></label>
+<label class="compact">Match<select id="match"><option value="">All</option><option value="exact">Matched</option><option value="ambiguous">Ambiguous</option><option value="candidate">Suggestion only</option><option value="not_found">No entry</option><option value="pending">Not yet matched</option><option value="diff">With differences</option></select></label>
 </div>
 <h2 id="model-title" class="sr">Model</h2>
 <div class="picker"><button id="prev" type="button" class="btn icon" aria-label="Previous model">‹</button><label class="grow"><span class="sr">Model</span><select id="model-select"></select></label><button id="next" type="button" class="btn icon" aria-label="Next model">›</button><span id="result-count" class="muted" aria-live="polite"></span></div>
