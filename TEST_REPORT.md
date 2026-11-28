@@ -81,6 +81,13 @@ As of 28 November 2026. This report separates unit tests, native ABI tests with 
 
   See [docs/plugin-conformance.md](docs/plugin-conformance.md).
 
+### 0.5.1 (28 November 2026)
+- Reported by the user: `gpt-6-luna` (Codex OAuth) differed from the vendor in input types, reasoning levels and display name, but showed no difference, because only writable fields were counted.
+- JS tests: four OAuth models cover other-only differences ("◦ … 3 other differences", rows marked, "not editable here"), equal values in another order and case (no mark), editable-only differences, and both kinds together; filter and group count.
+- Browser fixture: the Claude pair showed "4 editable · 3 other differences", with the same rows marked in all three cards.
+- Build `dist/build-0.5.1` (DLL SHA-256 `b707012e8672accdfcc3ccb183e6965b3a96973829d4c184fb002d9162e1d578`), ZIP SHA-256 `b62eda79148b359ac4ec2811909dc3e6f4aefd067da0f93eba838996816eebfc`. Race tests, store test and `test-isolated-core.ps1` on the installed-core copy passed (Exit 0).
+- Known gap: background screening looks up the catalog by the exposed ID, so a global OAuth alias shows its other differences only once it is selected.
+
 ### 0.5.0 (28 November 2026)
 - **Go tests (configpatch, plan):**
   - Pin a Claude group without models: only `models` is added and the sentinel key is unchanged.

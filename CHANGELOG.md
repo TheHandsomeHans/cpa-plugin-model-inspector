@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- **All differences visible:** rows where the effective value (config, else the CLIProxyAPI default) differs from the vendor value are marked in all three cards, including fields the core cannot store for that model ("Differs from vendor (not editable here)"). The dropdown, header and "With differences" filter count editable and other differences separately ("● N editable · M other", "◦" for other-only), so an OAuth model with only non-writable differences is no longer shown as unchanged.
+
 ## 0.5.0
 
 - **Pin a model list:**

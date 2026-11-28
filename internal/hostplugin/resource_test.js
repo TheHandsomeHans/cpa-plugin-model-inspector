@@ -200,6 +200,7 @@ async function run() {
   await liveChecks();
   await pendingGroupChecks();
   await screenChecks();
+  await differenceChecks();
   await pinChecks();
   const many = setup({reply: server({inventory: {credentials: [{credential_id: 'id', provider: 'p', auth_kind: 'api_key', models_state: 'known', models: Array.from({length: 505}, (_, i) => 'model-' + i)}]}})});
   await settle(); assert.equal(optionCount(many.nodes['model-select']), 505);
@@ -1055,6 +1056,75 @@ async function pinChecks() {
   button(unreachable.box(), 'Pin model list').fire('click'); await settle();
   assert.match(unreachable.x.nodes['apply-status'].textContent, /cannot be pinned/);
   assert.equal(changeRows(unreachable.x.nodes.pending).length, 0);
+}
+
+// OAuth channels store only the context window, so other differences (input types, reasoning levels,
+// vision) are shown but not editable. Set comparisons ignore order and case.
+async function differenceChecks() {
+  const inventory = {credentials: [{credential_id: 'o1', provider: 'claude', auth_kind: 'oauth', models_state: 'known', models: ['oa-1', 'oa-2', 'oa-3', 'oa-4']}]};
+  const context = {Present: true, Value: 1000000};
+  const effort = values => ({Present: true, Value: [{Kind: 'effort', Values: {Present: true, Value: values}}]});
+  const vendor = {
+    'oa-1': {context_limit: context, input_modalities: {Present: true, Value: ['text', 'image']}, reasoning_options: effort(['low', 'medium', 'high'])},
+    'oa-2': {context_limit: context, input_modalities: {Present: true, Value: ['Text', 'image']}, reasoning_options: effort(['low', 'high'])},
+    'oa-3': {context_limit: context},
+    'oa-4': {context_limit: context, input_modalities: {Present: true, Value: ['text', 'image']}, reasoning_options: effort(['low', 'medium', 'high'])}};
+  const proposals = {
+    'oa-1': [{field: 'max-context-length', current_present: true, current: 1000000, proposed: 1000000, status: 'equal'}],
+    'oa-2': [{field: 'max-context-length', current_present: true, current: 1000000, proposed: 1000000, status: 'equal'}],
+    'oa-3': [{field: 'max-context-length', current_present: true, current: 900000, proposed: 1000000, status: 'differs'}],
+    'oa-4': [{field: 'max-context-length', current_present: true, current: 900000, proposed: 1000000, status: 'differs'}]};
+  const core = {channel: 'claude', models: [
+    {id: 'oa-1', context_length: 1000000, supportedInputModalities: ['TEXT'], thinking: {levels: ['low', 'high']}},
+    {id: 'oa-2', context_length: 1000000, supportedInputModalities: ['IMAGE', 'text'], thinking: {levels: ['HIGH', 'low']}},
+    {id: 'oa-4', context_length: 1000000, supportedInputModalities: ['TEXT'], thinking: {levels: ['low', 'high']}}]};
+  const extra = async (url, options) => {
+    if (url === '/v8/management/config/oauth/settings' && options.method === 'GET') return reply('{}', 200, {etag: '"s"'});
+    if (url === '/v8/management/routing/model-definitions/claude') return reply(core);
+    if (url.endsWith('/plan')) {
+      const body = JSON.parse(options.body);
+      return reply({targets: body.targets.map(t => ({provider: t.provider, model_id: t.model_id, path: 'p', match_status: 'not_found', proposals: proposals[t.model_id], reference_values: vendor[t.model_id]}))});
+    }
+    return undefined;
+  };
+  const x = setup({reply: server({inventory, extra})});
+  await settle();
+  const n = x.nodes;
+  const option = model => findAll(n['model-select'], o => o.tag === 'option' && o.value === 'claude\u0000' + model)[0];
+  // Other differences alone: a hollow marker and no amber. Editable ones keep the filled marker.
+  assert.equal(option('oa-1').textContent, '◦ oa-1   ·   claude   ·   not yet matched   ·   3 other differences');
+  assert.equal(option('oa-1').className, 'has-other');
+  assert.equal(option('oa-2').textContent, 'oa-2   ·   claude   ·   not yet matched');
+  assert.equal(option('oa-2').className, '');
+  assert.equal(option('oa-3').textContent, '● oa-3   ·   claude   ·   not yet matched   ·   1 difference');
+  assert.equal(option('oa-3').className, 'has-diff');
+  assert.equal(option('oa-4').textContent, '● oa-4   ·   claude   ·   not yet matched   ·   1 editable · 3 other differences');
+  assert.match(n['model-select'].children[0].label, /^claude — 4 model\(s\) · 3 with differences$/);
+  n.match.value = 'diff'; n.match.fire('change');
+  assert.deepEqual(findAll(n['model-select'], o => o.tag === 'option').map(o => o.value), ['claude\u0000oa-1', 'claude\u0000oa-3', 'claude\u0000oa-4']);
+  n.match.value = ''; n.match.fire('change');
+
+  // Rows marked in all three cards; the Current card explains that they cannot be edited here.
+  const marked = card => findAll(card, x => x.className === 'row row-diff').map(r => r.children[0].textContent);
+  const otherRows = ['Input types', 'Vision (image input)', 'Reasoning levels'];
+  await choose(n, 'claude', 'oa-1');
+  assert.deepEqual(marked(n.strip.children[0]), otherRows);
+  assert.deepEqual(marked(n.strip.children[1]), otherRows);
+  assert.deepEqual(marked(n.strip.children[2]), otherRows);
+  assert.deepEqual(findAll(n.strip.children[0], x => x.className === 'hint diff-note').map(x => x.textContent), otherRows.map(() => 'Differs from vendor (not editable here)'));
+  assert.equal(findAll(n['model-info'], x => x.className === 'badge diff')[0].textContent, '3 other differences');
+
+  // Equal values, with order and case differing, produce no mark.
+  await choose(n, 'claude', 'oa-2');
+  assert.deepEqual(marked(n.strip.children[0]), []);
+  assert.deepEqual(findAll(n.strip, x => x.className === 'hint diff-note'), []);
+  assert.equal(findAll(n['model-info'], x => x.className === 'badge diff').length, 0);
+
+  // An editable difference: the context row is marked and needs no "not editable" note.
+  await choose(n, 'claude', 'oa-4');
+  assert.deepEqual(marked(n.strip.children[0]), ['Context window', ...otherRows]);
+  assert.deepEqual(findAll(n.strip.children[0], x => x.className === 'hint diff-note').map(x => x.textContent), ['Differs from vendor', ...otherRows.map(() => 'Differs from vendor (not editable here)')]);
+  assert.equal(findAll(n['model-info'], x => x.className === 'badge diff')[0].textContent, '1 editable · 3 other differences');
 }
 
 run().catch(err => { process.stderr.write(String(err.stack || err)); process.exitCode = 1; });

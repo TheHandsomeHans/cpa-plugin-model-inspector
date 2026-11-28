@@ -175,8 +175,8 @@
         modelSelect.appendChild(group);
       }
       const diff = diffs.get(p.key);
-      const option = element('option', (diff ? '● ' : '') + p.model + '   ·   ' + providerLabel(p.provider) + '   ·   ' + MATCH_LABELS[matchStatus(p.provider, p.model)] + (diff ? '   ·   ' + diffText(diff.count) : ''));
-      if (diff) option.className = 'has-diff';
+      const option = element('option', (diff ? (diff.count ? '● ' : '◦ ') : '') + p.model + '   ·   ' + providerLabel(p.provider) + '   ·   ' + MATCH_LABELS[matchStatus(p.provider, p.model)] + (diff ? '   ·   ' + diffSummary(diff) : ''));
+      if (diff) option.className = diff.count ? 'has-diff' : 'has-other';
       option.value = p.key; group.appendChild(option);
     });
     const previous = selected;
@@ -415,12 +415,46 @@
     if (INT_FIELDS[field]) return Number(a) === Number(b);
     return a === b;
   }
+  // Rows with a vendor value to compare; capabilities and the thinking flags have none.
+  const COMPARED_FIELDS = ['display-name', 'max-context-length', 'output-limit', 'input-modalities', 'vision', 'output-modalities', 'thinking.levels', 'thinking.min', 'thinking.max'];
+  const isMissing = v => v === undefined || v === null || v === '';
+  // True only when both values are known and differ. Lists are case-insensitive sets.
+  function compareRow(spec, currentValue, vendorValue) {
+    if (!COMPARED_FIELDS.includes(spec.field) || isMissing(currentValue) || isMissing(vendorValue)) return false;
+    const setOf = list => [...new Set(list.map(x => String(x).trim().toLowerCase()))].sort().join('\u0000');
+    if (Array.isArray(currentValue) || Array.isArray(vendorValue)) {
+      return !Array.isArray(currentValue) || !Array.isArray(vendorValue) || setOf(currentValue) !== setOf(vendorValue);
+    }
+    if (typeof currentValue === 'number' && typeof vendorValue === 'number') return currentValue !== vendorValue;
+    if (typeof currentValue === 'boolean' || typeof vendorValue === 'boolean') return currentValue !== vendorValue;
+    return String(currentValue).trim().toLowerCase() !== String(vendorValue).trim().toLowerCase();
+  }
+  const hasImage = list => Array.isArray(list) && list.some(x => String(x).toLowerCase() === 'image');
+  // The value that applies: the plan's configured value, else the CLIProxyAPI catalog default.
+  function effectiveCurrent(spec, proposals, core) {
+    const p = proposals[spec.proposal || spec.field];
+    if (p && p.current_present) return spec.field === 'vision' ? hasImage(p.current) : p.current;
+    return core ? spec.core(core) : undefined;
+  }
+  // Compared rows that differ and are not already counted as editable differences.
+  function otherDifferences(reference, proposals, core) {
+    return ROWS.filter(spec => COMPARED_FIELDS.includes(spec.field)).filter(spec => {
+      const p = proposals[spec.proposal || spec.field];
+      if (p && (p.status === 'missing' || p.status === 'differs')) return false;
+      return compareRow(spec, effectiveCurrent(spec, proposals, core), spec.vendor(reference || {}, {}));
+    }).map(spec => spec.field);
+  }
 
   // ---- Background difference screening: silent, it only marks the picker ----
   const SCREEN_MS = 10 * 60 * 1000;
   // pairKey -> {count, fields}; only pairs with differences are stored.
   let diffs = new Map(), screenRun = 0;
   function diffText(count) { return count + (count === 1 ? ' difference' : ' differences'); }
+  function otherText(count) { return count + (count === 1 ? ' other difference' : ' other differences'); }
+  function diffSummary(diff) {
+    if (diff.count && diff.other) return diff.count + ' editable · ' + otherText(diff.other);
+    return diff.count ? diffText(diff.count) : otherText(diff.other);
+  }
   // Each run schedules the next one; a run that was superseded stops the chain.
   async function screenDiffs() {
     const run = ++screenRun;
@@ -428,7 +462,13 @@
     try {
       const byKind = new Map();
       pairMap(() => true).forEach(p => kindsFor(p).forEach(k => { if (!byKind.has(k)) byKind.set(k, []); byKind.get(k).push(p); }));
-      const found = new Map();
+      const found = new Map(), cores = new Map();
+      // One CLIProxyAPI catalog read per channel; a failed read means no core values.
+      for (const p of pairMap(() => true).values()) {
+        if (p.provider.startsWith('openai-compatible-') || cores.has(coreChannel(p.provider))) continue;
+        cores.set(coreChannel(p.provider), await coreModels(coreChannel(p.provider)));
+        if (run !== screenRun) return;
+      }
       for (const [k, list] of byKind) {
         const section = await readSection(k);
         if (run !== screenRun) return;
@@ -438,14 +478,19 @@
           (data && Array.isArray(data.targets) ? data.targets : []).forEach(t => {
             if (!t || t.error || !Array.isArray(t.proposals)) return;
             const fields = t.proposals.filter(p => p && (p.status === 'missing' || p.status === 'differs')).map(p => p.field);
-            if (!fields.length) return;
-            const key = matchKey(t.provider, t.model_id), entry = found.get(key) || {count: 0, fields: []};
-            entry.count += fields.length; entry.fields.push(...fields); found.set(key, entry);
+            const byField = {};
+            t.proposals.forEach(p => { if (p && p.field) byField[p.field] = p; });
+            const list = t.provider.startsWith('openai-compatible-') ? null : cores.get(coreChannel(t.provider));
+            const core = Array.isArray(list) ? list.find(m => m && m.id === t.model_id) || null : null;
+            const other = otherDifferences(t.reference_values, byField, core);
+            if (!fields.length && !other.length) return;
+            const key = matchKey(t.provider, t.model_id), entry = found.get(key) || {count: 0, fields: [], other: new Set()};
+            entry.count += fields.length; entry.fields.push(...fields); other.forEach(f => entry.other.add(f)); found.set(key, entry);
           });
         }
       }
       if (run !== screenRun) return;
-      diffs = new Map([...found].map(([key, e]) => [key, {count: e.count, fields: [...new Set(e.fields)]}]));
+      diffs = new Map([...found].map(([key, e]) => [key, {count: e.count, other: e.other.size, fields: [...new Set(e.fields)]}]));
       renderPicker(false);
     } catch (_) { /* Screening never reports errors; the markers simply stay as they were. */ }
   }
@@ -454,6 +499,7 @@
   let aliasCache = null; // Promise of the oauth.model-alias map
   const coreCache = new Map(); // channel -> Promise of model list or null
   const CORE_CHANNELS = {'gemini-cli': 'gemini'};
+  function coreChannel(provider) { const p = provider.toLowerCase(); return CORE_CHANNELS[p] || p; }
   function loadAliases() {
     if (!aliasCache) {
       aliasCache = managementFetch('/v8/management/config/oauth/model-alias', {method: 'GET'})
@@ -549,7 +595,7 @@
       const coreID = upstream || (planned && planned.alias && planned.upstream) || pair.model;
       v.coreID = coreID;
       if (!pair.provider.startsWith('openai-compatible-')) {
-        v.coreChannel = CORE_CHANNELS[pair.provider.toLowerCase()] || pair.provider.toLowerCase();
+        v.coreChannel = coreChannel(pair.provider);
         const list = await coreModels(v.coreChannel);
         v.core = list ? list.find(m => m && m.id === coreID) || null : undefined;
       }
@@ -638,7 +684,7 @@
     const st = matchStatus(p.provider, p.model);
     modelInfo.appendChild(badge(MATCH_LABELS[st] || st, st));
     const diff = diffs.get(p.key);
-    if (diff) modelInfo.appendChild(badge(diffText(diff.count), 'diff'));
+    if (diff) modelInfo.appendChild(badge(diffSummary(diff), 'diff'));
     let aliasText = 'native model ID';
     const planned = currentPlan(v);
     if (v.alias) aliasText = 'global alias oauth.model-alias/' + v.alias.channel + ': ' + v.alias.names.join(' | ') + ' → ' + p.model + (v.alias.fork ? ' (fork: original also listed)' : '') + (v.alias.names.length > 1 ? ' (round-robin pool; vendor values not matched)' : '');
@@ -696,8 +742,15 @@
       vendorRow.appendChild(valueNode(vendorValue));
       if (spec.live && lv[spec.live] !== undefined && lv[spec.live] !== null) vendorRow.appendChild(element('span', 'live', 'src'));
       else if (spec.live && ref && vendorValue !== undefined) vendorRow.appendChild(element('span', 'models.dev', 'src'));
-      row(core, label).appendChild(valueNode(coreValue));
-      currentRow(row(current, label), spec, proposals[spec.proposal || spec.field], coreValue, vendorValue, v);
+      const coreRow = row(core, label);
+      coreRow.appendChild(valueNode(coreValue));
+      const currentR = row(current, label), writable = !!proposals[spec.proposal || spec.field];
+      currentRow(currentR, spec, proposals[spec.proposal || spec.field], coreValue, vendorValue, v);
+      // Differences are shown on every row, including those that cannot be edited here.
+      if (compareRow(spec, effectiveCurrent(spec, proposals, v.core), vendorValue)) {
+        [vendorRow, coreRow, currentR].forEach(r => { r.className = 'row row-diff'; });
+        currentR.appendChild(element('span', 'Differs from vendor' + (writable ? '' : ' (not editable here)'), 'hint diff-note'));
+      }
     });
     current.appendChild(planned && !planned.error && planned.proposals.length ? formActions(v, planned) : element('div'));
     vendor.appendChild(element('div')); core.appendChild(element('div'));

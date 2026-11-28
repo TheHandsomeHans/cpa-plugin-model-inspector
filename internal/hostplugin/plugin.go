@@ -128,7 +128,7 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 	case "plugin.register", "plugin.reconfigure":
 		// GitHubRepository is required by the host and names the repository
 		// whose releases the plugin store installs.
-		return success(map[string]any{"schema_version": 10, "metadata": map[string]any{"Name": Name, "Version": "0.5.0", "Author": "TheHandsomeHans", "GitHubRepository": Repository, "ConfigFields": []any{}}, "capabilities": map[string]bool{"management_api": true}})
+		return success(map[string]any{"schema_version": 10, "metadata": map[string]any{"Name": Name, "Version": "0.5.1", "Author": "TheHandsomeHans", "GitHubRepository": Repository, "ConfigFields": []any{}}, "capabilities": map[string]bool{"management_api": true}})
 	case "plugin.quiesce", "plugin.shutdown":
 		p.stopped = true
 		p.references.wait()
