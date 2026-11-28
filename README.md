@@ -10,8 +10,10 @@ A native CLIProxyAPI plugin for EasyCLIProxyAPI. It lists the models of every AP
 - **Comparison view.** Pick a model from provider tabs (with counts) and a dropdown grouped by provider, with search, auth and match filters and prev/next buttons. Three cards fill the window side by side and share one row grid, so each field lines up; on narrow windows they stack:
   - **Current:** a settings form for the config entry, or "not set" with the core default; fields the core cannot store show the value that applies and why.
   - **Vendor:** models.dev, with its source, including reasoning levels or budget and capabilities.
-  - **Core catalog:** the core's model definitions (router-for-me `models.json`), which apply when the config sets no value.
+  - **CLIProxyAPI catalog:** the core's model definitions (router-for-me `models.json`), which apply when the config sets no value.
 - **Alias detection:** native ID, provider alias (`models[].alias`) or global OAuth alias (`oauth.model-alias`). For an alias, vendor and core values are looked up by the upstream name.
+- **Live provider values** for API-key connections: the page asks the provider's own models endpoint through the core's `api-call` proxy (key stays in the core, configured headers plus `User-Agent: EasyCLIProxyAPI/1.0`). The plugin route `/live` returns only present, well-typed values. Silent and non-blocking; the Vendor card tags each value `live` or `models.dev`. OAuth connections are not queried.
+- **View:** compact layout, text size A−/A+, System/Light/Dark, remembered in this browser. Exports use the browser's save dialog where available.
 - **Automatic models.dev matching.** When the page opens, the public catalog is downloaded at most once per 24 hours (memory cache, no credentials sent).
   - A model counts as matched only if exactly one first-party provider (anthropic, openai, google, xai, mistral, …) lists the identical ID. The same ID up to letter case also counts, shown as its own rule.
   - Everything else (several first parties, prefix/suffix variants, third-party hosts) is a suggestion only.

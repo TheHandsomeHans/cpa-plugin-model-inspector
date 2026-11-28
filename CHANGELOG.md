@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0
+
+- **Live provider values:**
+  - For API-key connections (OpenAI-compatible, Claude, Gemini, xAI, Codex/Meta with a base URL), the page asks the provider's own models endpoint through the core's `api-call` proxy. The key stays in the core; the request carries only `$TOKEN$`.
+  - The request uses the configured headers plus `User-Agent: EasyCLIProxyAPI/1.0`.
+  - The new plugin route `/live` parses the answer with bounds and returns only present, well-typed values: display name, context, max output, modalities and reasoning.
+  - Silent and non-blocking. The Vendor card prefers live values and tags each one `live` or `models.dev`. OAuth connections are not queried.
+- **Vision row:** shows image input for vendor, CLIProxyAPI and config. A switch toggles it for OpenAI-compatible models (input type `image`).
+- **Compact view** with text size controls (A−/A+), a System/Light/Dark switch, both remembered in this browser.
+- **Export and backups** use the browser's save dialog where available, so you choose the folder; otherwise the browser's download folder is used. The status names the file. Web pages cannot open folders.
+- "Core catalog" is now "CLIProxyAPI catalog".
+- After apply, the status explains that CLIProxyAPI reloads within about a second, and that clients with their own model settings (for example zcode through EasyCLIProxyAPI) need their model dialog saved again in EasyCLIProxyAPI.
+
 ## 0.3.0
 
 - **Visual overhaul:** dark-first, colorful theme taken from the new icon (inline, ids namespaced), light theme via tokens. The header has a toolbar; provider tabs show counts and colored dots. Status badges are colored, and so is the top edge of each card.

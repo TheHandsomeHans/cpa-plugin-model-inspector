@@ -125,7 +125,7 @@ func TestReferenceHostRegistrationAndManagementWireContract(t *testing.T) {
 	if err != nil {
 		t.Fatalf("management.register envelope/result: %v", err)
 	}
-	want := map[string]bool{"GET " + StatusPath: false, "GET " + InventoryPath: false, "POST " + ReferencePath: false, "GET " + MatchesPath: false, "POST " + PlanPath: false}
+	want := map[string]bool{"GET " + StatusPath: false, "GET " + InventoryPath: false, "POST " + ReferencePath: false, "GET " + MatchesPath: false, "POST " + PlanPath: false, "POST " + LivePath: false}
 	for _, route := range routes.Routes {
 		key := route.Method + " " + route.Path
 		if _, ok := want[key]; !ok || want[key] || route.Menu != "" {

@@ -67,9 +67,9 @@ func TestVisualFixture(t *testing.T) {
 	// Simulated core config API: sections with ETag, PUT only with matching If-Match.
 	var cfgMu sync.Mutex
 	sections := map[string][]byte{
-		"api-keys/openai-compatibility": []byte(`[{"name":"example","keys":[{"api-key":"synthetic-visual-key"}],"models":[{"name":"chat-mini","display-name":"Old Name"},{"name":"budget-model"},{"name":"chat-mini","alias":"my-chat"}]}]`),
+		"api-keys/openai-compatibility": []byte(`[{"name":"example","base-url":"https://provider.invalid/v1","api-key-entries":[{"api-key":"synthetic-visual-key","auth_index":"fx-openai"}],"models":[{"name":"chat-mini","display-name":"Old Name"},{"name":"budget-model"},{"name":"chat-mini","alias":"my-chat"}]}]`),
 		"oauth/model-alias":             []byte(`{"claude":[{"name":"chat-mini","alias":"my-alias","fork":true}]}`),
-		"api-keys/claude":               []byte(`[{"name":"anthropic","keys":[{"api-key":"synthetic-visual-claude-key"}],"models":[{"name":"chat-mini","thinking":{"min":1024,"max":32000,"dynamic-allowed":true}},{"name":"budget-model","display-name":"Budget"}]}]`),
+		"api-keys/claude":               []byte(`[{"name":"anthropic","keys":[{"api-key":"synthetic-visual-claude-key","auth_index":"fx-claude"}],"models":[{"name":"chat-mini","thinking":{"min":1024,"max":32000,"dynamic-allowed":true}},{"name":"budget-model","display-name":"Budget"}]}]`),
 	}
 	configYAML := []byte("api-keys:\n  openai-compatibility:\n    - name: example\n      api-key-entries:\n        - api-key: synthetic-visual-key\nrouting:\n  strategy: round-robin\n")
 	revision := 1
@@ -119,7 +119,7 @@ func TestVisualFixture(t *testing.T) {
 		}
 		write(w, e.Result)
 	}
-	for _, path := range []string{InventoryPath, ReferencePath, MatchesPath, PlanPath} {
+	for _, path := range []string{InventoryPath, ReferencePath, MatchesPath, PlanPath, LivePath} {
 		mux.HandleFunc(path, management)
 	}
 	mux.HandleFunc("/v8/management/plugins", func(w http.ResponseWriter, r *http.Request) {
@@ -133,6 +133,27 @@ func TestVisualFixture(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"channel":"claude","models":[{"id":"chat-mini","display_name":"Chat Mini (core)","context_length":150000,"max_completion_tokens":32000,"supportedInputModalities":["TEXT","IMAGE"],"thinking":{"levels":["low","medium","high"]}},{"id":"budget-model","display_name":"Budget (core)","context_length":200000,"max_completion_tokens":64000,"thinking":{"min":1024,"max":64000,"zero_allowed":true}}]}`)
+	})
+	// Stand-in for the core's api-call proxy: answers models lists for the fixture credentials only.
+	mux.HandleFunc("/v8/management/requests/api-call", func(w http.ResponseWriter, r *http.Request) {
+		var call struct {
+			AuthIndex string            `json:"auth_index"`
+			URL       string            `json:"url"`
+			Header    map[string]string `json:"header"`
+		}
+		if r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" || json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&call) != nil {
+			http.Error(w, "bad request", http.StatusBadRequest)
+			return
+		}
+		body := `{"error":"unknown"}`
+		switch call.AuthIndex {
+		case "fx-openai":
+			body = `{"data":[{"id":"chat-mini","name":"Chat Mini (provider)","context_length":262144,"top_provider":{"max_completion_tokens":65536},"architecture":{"input_modalities":["text","image","file"],"output_modalities":["text"]},"supported_parameters":["reasoning","tools"]}]}`
+		case "fx-claude":
+			body = `{"data":[{"id":"chat-mini","display_name":"Chat Mini (Anthropic)","max_input_tokens":500000,"max_tokens":128000}]}`
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"status_code": 200, "header": map[string][]string{}, "body": body})
 	})
 	mux.HandleFunc("/v8/management/config.yaml", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" {

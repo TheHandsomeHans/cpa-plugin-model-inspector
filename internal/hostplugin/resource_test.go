@@ -76,10 +76,14 @@ func TestResourceStaticAndCSP(t *testing.T) {
 	if csp := a.Headers.Get("Content-Security-Policy"); csp != want {
 		t.Fatalf("CSP: %s", csp)
 	}
-	for _, forbidden := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "localStorage.setItem", "localStorage.removeItem", "console.", "https://", "http://", "unsafe-inline", "eval("} {
+	for _, forbidden := range []string{"innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "localStorage.removeItem", "console.", "https://", "http://", "unsafe-inline", "eval("} {
 		if strings.Contains(body, forbidden) {
 			t.Errorf("resource contains %q", forbidden)
 		}
+	}
+	// The only storage write is the view preference (text size and theme).
+	if strings.Count(body, "localStorage.setItem") != 1 || !strings.Contains(body, "localStorage.setItem('model-inspector.view'") {
+		t.Fatal("localStorage may only be written once, for the model-inspector.view preference")
 	}
 	if !strings.Contains(script, "textContent") || !strings.Contains(script, "redirect: 'error'") {
 		t.Fatal("missing safe rendering or redirect protection")

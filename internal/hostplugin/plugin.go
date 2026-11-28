@@ -24,6 +24,7 @@ const (
 	ReferencePath = "/v0/management/model-inspector/reference"
 	MatchesPath   = "/v0/management/model-inspector/matches"
 	PlanPath      = "/v0/management/model-inspector/plan"
+	LivePath      = "/v0/management/model-inspector/live"
 	// Repository is the plugin source and release repository used by the store.
 	Repository   = "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector"
 	ResourcePath = "/v0/resource/plugins/model-inspector/index"
@@ -127,7 +128,7 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 	case "plugin.register", "plugin.reconfigure":
 		// GitHubRepository is required by the host and names the repository
 		// whose releases the plugin store installs.
-		return success(map[string]any{"schema_version": 10, "metadata": map[string]any{"Name": Name, "Version": "0.3.0", "Author": "TheHandsomeHans", "GitHubRepository": Repository, "ConfigFields": []any{}}, "capabilities": map[string]bool{"management_api": true}})
+		return success(map[string]any{"schema_version": 10, "metadata": map[string]any{"Name": Name, "Version": "0.4.0", "Author": "TheHandsomeHans", "GitHubRepository": Repository, "ConfigFields": []any{}}, "capabilities": map[string]bool{"management_api": true}})
 	case "plugin.quiesce", "plugin.shutdown":
 		p.stopped = true
 		p.references.wait()
@@ -144,7 +145,7 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 			}
 			p.resourcePath = base + "/index"
 		}
-		return success(map[string]any{"routes": []route{{"GET", StatusPath}, {"GET", InventoryPath}, {"POST", ReferencePath}, {"GET", MatchesPath}, {"POST", PlanPath}}, "resources": []resource{{"/index", "Model Inspector", "Model inventory, models.dev matching and reviewed metadata corrections"}}})
+		return success(map[string]any{"routes": []route{{"GET", StatusPath}, {"GET", InventoryPath}, {"POST", ReferencePath}, {"GET", MatchesPath}, {"POST", PlanPath}, {"POST", LivePath}}, "resources": []resource{{"/index", "Model Inspector", "Model inventory, models.dev matching and reviewed metadata corrections"}}})
 	case "management.handle":
 		var req managementRequest
 		if json.Unmarshal(request, &req) != nil {
@@ -152,6 +153,9 @@ func (p *Plugin) Handle(method string, request []byte) []byte {
 		}
 		if req.Path == PlanPath && req.Method == "POST" {
 			return success(p.planRequest(req))
+		}
+		if req.Path == LivePath && req.Method == "POST" {
+			return success(p.liveRequest(req))
 		}
 		if req.Path == ReferencePath && req.Method == "POST" {
 			return success(p.referenceRequest(req))

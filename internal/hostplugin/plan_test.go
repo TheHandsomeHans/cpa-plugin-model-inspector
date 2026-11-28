@@ -211,3 +211,34 @@ func TestToPatchReferenceBudget(t *testing.T) {
 		t.Fatalf("effort option carried bounds: %+v", ref)
 	}
 }
+
+func TestPlanLiveRequest(t *testing.T) {
+	h := newCatalogHarness(t, hostModels)
+	h.refresh(t, false)
+	section := `[{"name":"Fixture-Prov","base-url":"https://example.invalid/v1","api-key-entries":[{"api-key":"PLAN-SENTINEL-KEY","auth-index":"idx-1"}],"models":[{"name":"chat-mini"}]}]`
+	r := planCall(h.p, `{"action":"propose","kind":"openai-compatibility","section":`+section+`,"targets":[{"provider":"openai-compatible-fixture-prov","model_id":"chat-mini"}]}`)
+	if r.StatusCode != 200 || strings.Contains(string(r.Body), "PLAN-SENTINEL-KEY") {
+		t.Fatalf("propose: %d %s", r.StatusCode, r.Body)
+	}
+	var got struct {
+		Targets []struct {
+			Error       string `json:"error"`
+			LiveRequest *struct {
+				AuthIndex string `json:"auth_index"`
+				URL       string `json:"url"`
+				Format    string `json:"format"`
+			} `json:"live_request"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(r.Body, &got); err != nil || len(got.Targets) != 1 || got.Targets[0].LiveRequest == nil {
+		t.Fatalf("live_request missing: %v %s", err, r.Body)
+	}
+	if lr := got.Targets[0].LiveRequest; lr.AuthIndex != "idx-1" || lr.URL != "https://example.invalid/v1/models" || lr.Format != "openai" {
+		t.Fatalf("live_request: %+v", lr)
+	}
+
+	oauth := planCall(h.p, `{"action":"propose","kind":"oauth-settings","section":{"codex":[{"name":"gpt-x","max-context-length":1}]},"targets":[{"provider":"codex","model_id":"gpt-x"}]}`)
+	if oauth.StatusCode != 200 || strings.Contains(string(oauth.Body), "live_request") {
+		t.Fatalf("oauth live_request: %d %s", oauth.StatusCode, oauth.Body)
+	}
+}

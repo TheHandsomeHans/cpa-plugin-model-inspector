@@ -81,6 +81,23 @@ As of 28 November 2026. This report separates unit tests, native ABI tests with 
 
   See [docs/plugin-conformance.md](docs/plugin-conformance.md).
 
+### 0.4.0 (28 November 2026)
+- **Process:** analysis by two Sonnet agents (core source v8.1.8; EasyCLIProxyAPI source). Implementation by two Haiku executors (backend, frontend). Review and fixes by the lead.
+- **Go tests:**
+  - `LiveRequestFor`: every family; existing User-Agent and Authorization are kept; no live request without an auth index, for OAuth, for codex without a base URL, or for a non-http scheme.
+  - `/live`: OpenRouter-like, Anthropic and Gemini samples; case-insensitive fallback; ambiguous IDs, not found, malformed input, oversized and unknown-field requests; a sentinel in the upstream body never appears in the response.
+  - `/plan` returns `live_request` only for API-key targets.
+- **JS tests:**
+  - View: zoom bounds, persistence of the one allowed storage key, theme cycle, storage that throws.
+  - Save: dialog success, cancel and failure with download fallback; history export; import backup cancel.
+  - Vision switch.
+  - Live: values tagged `live`; `$TOKEN$` is sent but never rendered; one api-call per provider; a failure keeps the models.dev values.
+- **Browser** (fixture with a simulated api-call):
+  - The Vendor card showed the provider values (context 262,144, max output 65,536, input types including image, vision ✓, reasoning ✓) tagged `live`.
+  - A− and A+ changed the base size 13.5 → 16.2 → 12.15 px; Light, Dark and System switched; the setting was stored.
+- **Build:** `dist/build-0.4.0` (DLL SHA-256 `17006a6100193076ae52da18841ca10803aaa2b356ba3ddee4734ed625a531b6`), package ZIP SHA-256 `7ffe8dd97e80cbe9bbd0615b4defc418e5e53ab48f532285cec18f63264abaeb`. Race tests, vet, JS tests and the store test passed. `test-isolated-core.ps1` on the installed-core copy passed, Exit 0, plugin 0.4.0 registered.
+- **Not verified:** a live lookup against a real provider. The isolated core has no internet access by design, so the real `api-call` path was not exercised end to end.
+
 ### 0.3.0 (28 November 2026)
 - **Backend:**
   - New kinds `claude|codex|gemini|xai|meta-api-key` and fields `thinking.min|max|zero-allowed|dynamic-allowed`, with Go tests:

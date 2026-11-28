@@ -187,7 +187,7 @@
   async function load() {
     refresh.disabled = true;
     status.textContent = 'Loading inventory…';
-    credentials = []; loaded = false; matches = null; aliasCache = null; coreCache.clear(); selected = '';
+    credentials = []; loaded = false; matches = null; aliasCache = null; coreCache.clear(); liveCache.clear(); selected = '';
     renderSummary(); render(true);
     try {
       if (typeof managementKey() !== 'string' || !managementKey().trim()) {
@@ -402,6 +402,28 @@
     if (!list.length) return null;
     return {channel, names: [...new Set(list.map(e => e.name))], fork: list.some(e => e.fork === true)};
   }
+  // Live provider values, best effort. The api-call answer is parsed in memory
+  // and only the values reach the page; one call per URL and auth index.
+  const liveCache = new Map();
+  function providerCall(request) {
+    const key = request.url + '\u0000' + request.auth_index;
+    if (!liveCache.has(key)) {
+      liveCache.set(key, managementFetch('/v8/management/requests/api-call', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({auth_index: request.auth_index, method: request.method, url: request.url, header: request.header})})
+        .then(r => r.ok ? r.json() : null).then(d => d && d.status_code === 200 && typeof d.body === 'string' ? d.body : null).catch(() => null));
+    }
+    return liveCache.get(key);
+  }
+  async function fetchLive(request, modelID) {
+    try {
+      const body = await providerCall(request);
+      if (body === null) return null;
+      const response = await managementFetch('/v0/management/model-inspector/live', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({format: request.format, model_id: modelID, body})});
+      if (!response.ok) return null;
+      const data = await response.json();
+      if (!data || typeof data !== 'object') return null;
+      return {values: data.found === true && data.values && typeof data.values === 'object' ? data.values : {}, model_id: typeof data.model_id === 'string' ? data.model_id : modelID};
+    } catch (_) { return null; }
+  }
   let view = null, modelGeneration = 0;
   async function showModel() {
     const generation = ++modelGeneration;
@@ -441,6 +463,14 @@
       const usable = kinds.find(k => v.plans[k] && v.plans[k].planned && !v.plans[k].planned.error);
       if (usable && !v.userKind) v.kind = usable;
       const planned = currentPlan(v);
+      // Live values load in the background and never delay the first render.
+      if (planned && !planned.error && planned.live_request && !stale()) {
+        fetchLive(planned.live_request, planned.match_id || pair.model).then(result => {
+          if (stale()) return;
+          v.live = result || {error: true};
+          if (result && view === v) renderStrip();
+        });
+      }
       const coreID = upstream || (planned && planned.alias && planned.upstream) || pair.model;
       if (!pair.provider.startsWith('openai-compatible-')) {
         v.coreChannel = CORE_CHANNELS[pair.provider.toLowerCase()] || pair.provider.toLowerCase();
@@ -466,15 +496,18 @@
     return Array.isArray(options) ? options.find(o => o && kinds.includes(o.Kind)) : undefined;
   }
   function lower(list) { return Array.isArray(list) ? list.map(x => String(x).toLowerCase()) : undefined; }
+  // Live provider values win over models.dev when present.
+  const liveOr = (lv, key, fallback) => lv && lv[key] !== undefined && lv[key] !== null ? lv[key] : fallback;
   // One spec per row; every card renders the same rows so values line up.
   const ROWS = [
     {section: 'Basics'},
-    {field: 'display-name', vendor: r => optional(r.name), core: m => m.display_name},
-    {field: 'max-context-length', vendor: r => optional(r.context_limit), core: m => m.context_length || m.inputTokenLimit},
-    {field: 'output-limit', label: 'Max output tokens', readOnly: 'The core has no per-model output-limit field.', vendor: r => optional(r.output_limit), core: m => m.max_completion_tokens || m.outputTokenLimit},
+    {field: 'display-name', vendor: (r, lv) => liveOr(lv, 'display_name', optional(r.name)), live: 'display_name', core: m => m.display_name},
+    {field: 'max-context-length', vendor: (r, lv) => liveOr(lv, 'context_length', optional(r.context_limit)), live: 'context_length', core: m => m.context_length || m.inputTokenLimit},
+    {field: 'output-limit', label: 'Max output tokens', readOnly: 'The core has no per-model output-limit field.', vendor: (r, lv) => liveOr(lv, 'max_output_tokens', optional(r.output_limit)), live: 'max_output_tokens', core: m => m.max_completion_tokens || m.outputTokenLimit},
     {section: 'Input & output types'},
-    {field: 'input-modalities', vendor: r => optional(r.input_modalities), core: m => lower(m.supportedInputModalities)},
-    {field: 'output-modalities', vendor: r => optional(r.output_modalities), core: m => lower(m.supportedOutputModalities)},
+    {field: 'input-modalities', vendor: (r, lv) => liveOr(lv, 'input_modalities', optional(r.input_modalities)), live: 'input_modalities', core: m => lower(m.supportedInputModalities)},
+    {field: 'vision', label: 'Vision (image input)', proposal: 'input-modalities', live: 'input_modalities', readOnly: 'The core stores vision only as an input type of OpenAI-compatible models.', vendor: (r, lv) => { const list = liveOr(lv, 'input_modalities', optional(r.input_modalities)); return Array.isArray(list) && list.some(x => String(x).toLowerCase() === 'image') ? true : optional(r.attachment); }, core: m => { const list = lower(m.supportedInputModalities); return list ? list.includes('image') : undefined; }},
+    {field: 'output-modalities', vendor: (r, lv) => liveOr(lv, 'output_modalities', optional(r.output_modalities)), live: 'output_modalities', core: m => lower(m.supportedOutputModalities)},
     {section: 'Reasoning'},
     {field: 'thinking.levels', vendor: r => { const o = reasoningOption(r, 'effort'); return o ? optional(o.Values) : undefined; }, core: m => m.thinking && m.thinking.levels},
     {field: 'thinking.min', vendor: r => { const o = reasoningOption(r, 'budget'); return o ? optional(o.Min) : undefined; }, core: m => m.thinking && m.thinking.levels ? undefined : m.thinking && m.thinking.min},
@@ -482,7 +515,7 @@
     {field: 'thinking.zero-allowed', vendor: () => undefined, core: m => m.thinking ? m.thinking.zero_allowed === true : undefined},
     {field: 'thinking.dynamic-allowed', vendor: () => undefined, core: m => m.thinking ? m.thinking.dynamic_allowed === true : undefined},
     {section: 'Capabilities'},
-    {field: 'capabilities', label: 'Model capabilities', readOnly: 'The core has no per-model capability fields.', vendor: r => capabilityList([['Reasoning', optional(r.reasoning)], ['Tool calls', optional(r.tool_call)], ['Structured output', optional(r.structured_output)], ['Attachments', optional(r.attachment)], ['Temperature', optional(r.temperature)]]), core: m => capabilityList([['Reasoning', m.thinking ? true : undefined], ['Web search', m.supports_web_search === true ? true : undefined]])}
+    {field: 'capabilities', label: 'Model capabilities', readOnly: 'The core has no per-model capability fields.', live: 'reasoning', vendor: (r, lv) => capabilityList([['Reasoning', liveOr(lv, 'reasoning', optional(r.reasoning))], ['Tool calls', optional(r.tool_call)], ['Structured output', optional(r.structured_output)], ['Attachments', optional(r.attachment)], ['Temperature', optional(r.temperature)]]), core: m => capabilityList([['Reasoning', m.thinking ? true : undefined], ['Web search', m.supports_web_search === true ? true : undefined]])}
   ];
   function capabilityList(pairsList) { const known = pairsList.filter(p => p[1] !== undefined); return known.length ? known : undefined; }
   function valueNode(value) {
@@ -565,9 +598,12 @@
       });
       current.head.appendChild(switcher);
     }
-    const vendor = card('Vendor', ref && ref.source ? 'models.dev ' + ref.provider_id + ' / ' + ref.model_id + ' · retrieved ' + ref.source.RetrievedAt : 'No exact models.dev match.', 'vendor');
-    const coreTitle = v.pair.provider.startsWith('openai-compatible-') ? 'OpenAI-compatible providers have no core catalog entry.' : v.loading ? 'Loading…' : v.core ? 'Core model definition for channel ' + v.coreChannel + '.' : v.core === null ? 'Not in the core catalog for channel ' + v.coreChannel + '.' : 'Core catalog unavailable.';
-    const core = card('Core catalog', coreTitle, 'core');
+    const lv = v.live && v.live.values ? v.live.values : {};
+    const hasLive = Object.keys(lv).some(k => lv[k] !== undefined && lv[k] !== null);
+    const refText = ref && ref.source ? 'models.dev ' + ref.provider_id + ' / ' + ref.model_id + ' · retrieved ' + ref.source.RetrievedAt : 'No exact models.dev match.';
+    const vendor = card('Vendor', hasLive ? 'Provider (live) + ' + refText : refText, 'vendor');
+    const coreTitle = v.pair.provider.startsWith('openai-compatible-') ? 'OpenAI-compatible providers have no CLIProxyAPI catalog entry.' : v.loading ? 'Loading…' : v.core ? 'CLIProxyAPI model definition for channel ' + v.coreChannel + '.' : v.core === null ? 'Not in the CLIProxyAPI catalog for channel ' + v.coreChannel + '.' : 'CLIProxyAPI catalog unavailable.';
+    const core = card('CLIProxyAPI catalog', coreTitle, 'core');
     ROWS.forEach(spec => {
       if (spec.section) {
         [current, vendor, core].forEach(c => c.appendChild(element('div', spec.section, 'section-title')));
@@ -575,10 +611,13 @@
       }
       const label = spec.label || fieldLabel(spec.field);
       const coreValue = v.core ? spec.core(v.core) : undefined;
-      const vendorValue = ref ? spec.vendor(ref) : undefined;
-      row(vendor, label).appendChild(valueNode(vendorValue));
+      const vendorValue = spec.vendor(ref || {}, lv);
+      const vendorRow = row(vendor, label);
+      vendorRow.appendChild(valueNode(vendorValue));
+      if (spec.live && lv[spec.live] !== undefined && lv[spec.live] !== null) vendorRow.appendChild(element('span', 'live', 'src'));
+      else if (spec.live && ref && vendorValue !== undefined) vendorRow.appendChild(element('span', 'models.dev', 'src'));
       row(core, label).appendChild(valueNode(coreValue));
-      currentRow(row(current, label), spec, proposals[spec.field], coreValue, vendorValue, v);
+      currentRow(row(current, label), spec, proposals[spec.proposal || spec.field], coreValue, vendorValue, v);
     });
     current.appendChild(planned && !planned.error && planned.proposals.length ? formActions(v, planned) : element('div'));
     vendor.appendChild(element('div')); core.appendChild(element('div'));
@@ -605,13 +644,14 @@
       // Not writable here: show what applies instead and why.
       if (coreValue !== undefined && coreValue !== null && spec.field !== 'capabilities') {
         const effective = element('span', undefined, 'change');
-        effective.appendChild(element('span', 'Core default:', 'hint'));
+        effective.appendChild(element('span', 'CLIProxyAPI default:', 'hint'));
         effective.appendChild(valueNode(coreValue));
         r.appendChild(effective);
       } else r.appendChild(element('span', '—', 'value'));
       r.appendChild(element('span', spec.readOnly || readOnlyReason(v, spec.field), 'hint'));
       return;
     }
+    if (spec.field === 'vision') { r.appendChild(visionEditor(p, v)); return; }
     const item = pending.get(changeKey(v.kind, v.target, p.field));
     if (item) {
       const shown = element('span', undefined, 'change');
@@ -621,17 +661,35 @@
       r.appendChild(shown);
     } else if (!p.current_present) {
       // The editor shows a configured value itself; an empty one needs context.
-      r.appendChild(element('span', 'not set' + (coreValue !== undefined && coreValue !== null ? ' · core default: ' + show(coreValue) : ''), 'hint'));
+      r.appendChild(element('span', 'not set' + (coreValue !== undefined && coreValue !== null ? ' · CLIProxyAPI default: ' + show(coreValue) : ''), 'hint'));
     } else if (BOOL_FIELDS.includes(p.field)) {
       r.appendChild(element('span', 'configured: ' + show(p.current), 'hint'));
     }
     r.appendChild(editor(p, item, v, vendorValue === undefined ? coreValue : vendorValue));
     // Core ThinkingSupport: levels switch the model to level-based reasoning, and
     // a configured thinking object replaces the catalog profile as a whole.
-    if (p.field === 'thinking.levels') r.appendChild(element('span', 'When levels are set, the core uses them instead of the token budget below. Reasoning settings replace the catalog profile as a whole, so the first change copies the remaining core catalog values.', 'hint'));
+    if (p.field === 'thinking.levels') r.appendChild(element('span', 'When levels are set, the core uses them instead of the token budget below. Reasoning settings replace the catalog profile as a whole, so the first change copies the remaining CLIProxyAPI catalog values.', 'hint'));
     if (p.proposed !== undefined && p.proposed !== null && p.status !== 'equal') {
       r.appendChild(button('Use vendor value', 'btn small', () => edit(v, p, p.proposed)));
     }
+  }
+  // Vision is the image entry of the input types; it switches the same list as
+  // the input-modalities proposal (OpenAI-compatible models only).
+  function visionEditor(p, v) {
+    const item = pending.get(changeKey(v.kind, v.target, p.field));
+    const list = item ? (item.change.delete ? null : item.change.value) : p.current_present ? p.current : null;
+    const names = Array.isArray(list) ? list.map(x => String(x)) : [];
+    const on = names.some(x => x.toLowerCase() === 'image');
+    const l = element('label', undefined, 'switch');
+    const box = element('input'); box.type = 'checkbox'; box.checked = on;
+    box.setAttribute('aria-label', 'Vision (image input)');
+    box.addEventListener('change', () => {
+      const rest = names.filter(x => x.toLowerCase() !== 'image');
+      const next = box.checked ? [...rest, 'image'] : rest;
+      edit(v, p, next.length ? next : null);
+    });
+    l.appendChild(box); l.appendChild(element('span', on ? 'on' : 'off'));
+    return l;
   }
   function readOnlyReason(v, field) {
     if (v.loading) return '';
@@ -713,7 +771,7 @@
       const value = coreThinkingValue(v, p.field);
       if (value === undefined) return;
       const change = {target: v.target, field: p.field, value, expect_absent: true};
-      queue(v.kind, change, changeLabel(v.target, p.field, change) + ' (copied from core catalog)');
+      queue(v.kind, change, changeLabel(v.target, p.field, change) + ' (copied from CLIProxyAPI catalog)');
     });
   }
   // Every difference from the configured value is queued; equal values unqueue.
@@ -839,7 +897,7 @@
           break;
         }
       }
-      if (written === batches.length) applyStatus.textContent = (allVerified ? 'Saved and read back.' : 'Saved, but the read-back could not confirm every value; check the history.') + ' The core reloads asynchronously; the runtime effect is not checked here.';
+      if (written === batches.length) applyStatus.textContent = (allVerified ? 'Saved and read back.' : 'Saved, but the read-back could not confirm every value; check the history.') + ' CLIProxyAPI reloads within about a second; the runtime effect is not checked here. Clients with their own model settings (for example zcode, configured through EasyCLIProxyAPI) pick up changes only after you save their model dialog in EasyCLIProxyAPI again.';
     } catch (_) {
       applyStatus.textContent = 'The write result is unknown after an error. Reload the page and review the values before retrying.';
     }
@@ -869,16 +927,42 @@
       return true;
     } catch (_) { return false; }
   }
+  // Uses the browser's save dialog when it exists; otherwise a download.
+  async function saveFile(name, type, text) {
+    const picker = globalThis.showSaveFilePicker;
+    if (typeof picker === 'function') {
+      try {
+        const handle = await picker({suggestedName: name, types: [{description: type === 'application/json' ? 'JSON file' : 'YAML file', accept: {[type]: ['.' + name.split('.').pop()]}}]});
+        const writable = await handle.createWritable();
+        await writable.write(text);
+        await writable.close();
+        return {ok: true, picked: true, name: handle.name};
+      } catch (err) {
+        if (err && err.name === 'AbortError') return {ok: false, cancelled: true};
+      }
+    }
+    return {ok: download(name, type, text), picked: false};
+  }
+  function saveNote(saved, name, note) {
+    if (saved.cancelled) return 'Export cancelled.';
+    if (!saved.ok) return 'Downloads are not available in this view.';
+    const where = saved.picked ? 'Saved as ' + saved.name + ' in the folder you chose.' : "Downloaded " + name + " to your browser's download folder (the browser decides the location).";
+    return where + ' ' + note;
+  }
   function stamp() { return new Date().toISOString().replace(/[:.]/g, '-'); }
   $('backup').addEventListener('click', async () => {
     try {
       const response = await managementFetch('/v8/management/config.yaml', {method: 'GET'});
       if (!response.ok) throw new Error('backup unavailable');
-      applyStatus.textContent = download('cliproxyapi-config-' + stamp() + '.yaml', 'application/yaml', await response.text()) ? 'Config exported. It contains upstream API keys; store it privately.' : 'Downloads are not available in this view.';
+      const name = 'cliproxyapi-config-' + stamp() + '.yaml';
+      const saved = await saveFile(name, 'application/yaml', await response.text());
+      applyStatus.textContent = saveNote(saved, name, 'It contains upstream API keys; store it privately.');
     } catch (_) { applyStatus.textContent = 'The config could not be exported.'; }
   });
-  $('export-history').addEventListener('click', () => {
-    applyStatus.textContent = download('model-inspector-history.json', 'application/json', JSON.stringify(history, null, 2)) ? 'History exported (no secrets).' : 'Downloads are not available in this view.';
+  $('export-history').addEventListener('click', async () => {
+    const name = 'model-inspector-history.json';
+    const saved = await saveFile(name, 'application/json', JSON.stringify(history, null, 2));
+    applyStatus.textContent = saveNote(saved, name, 'It contains no secrets.');
   });
 
   // ---- Config import: whole-file replace via PUT config.yaml with If-Match ----
@@ -929,10 +1013,13 @@
     const s = importState;
     if (!s) return;
     importConfirm.disabled = true;
-    if (importBackup.checked && !download('cliproxyapi-config-before-import-' + stamp() + '.yaml', 'application/yaml', s.current)) {
-      applyStatus.textContent = 'The backup download is not available in this view, so nothing was imported. Untick the backup option to import without it.';
-      importConfirm.disabled = false;
-      return;
+    if (importBackup.checked) {
+      const saved = await saveFile('cliproxyapi-config-before-import-' + stamp() + '.yaml', 'application/yaml', s.current);
+      if (!saved.ok) {
+        applyStatus.textContent = saved.cancelled ? 'Import stopped: the backup save was cancelled, so nothing was imported. Confirm again to choose a location.' : 'The backup download is not available in this view, so nothing was imported. Untick the backup option to import without it.';
+        importConfirm.disabled = false;
+        return;
+      }
     }
     try {
       const response = await managementFetch('/v8/management/config.yaml', {method: 'PUT', headers: {'Content-Type': 'application/yaml', 'If-Match': s.etag}, body: s.text});
@@ -1064,5 +1151,33 @@
   $('key-submit').addEventListener('click', useKey);
   keyInput.addEventListener('keydown', event => { if (event.key === 'Enter') useKey(); });
   catalogRefresh.addEventListener('click', () => syncCatalog(true));
+  // ---- View: text size and theme, remembered in this browser only ----
+  const zoomOut = $('zoom-out'), zoomIn = $('zoom-in'), themeToggle = $('theme-toggle');
+  const THEMES = ['system', 'light', 'dark'], THEME_LABELS = {system: 'Theme: System', light: 'Theme: Light', dark: 'Theme: Dark'};
+  let prefs = {scale: 1, theme: 'system'};
+  try {
+    const saved = JSON.parse(localStorage.getItem('model-inspector.view') || 'null');
+    if (saved && typeof saved.scale === 'number' && saved.scale >= 0.7 && saved.scale <= 1.3) prefs.scale = Math.round(saved.scale * 10) / 10;
+    if (saved && THEMES.includes(saved.theme)) prefs.theme = saved.theme;
+  } catch (_) { /* Storage may be unavailable or malformed; defaults apply. */ }
+  function savePrefs() {
+    try { localStorage.setItem('model-inspector.view', JSON.stringify(prefs)); } catch (_) { /* The choice lasts for this page only. */ }
+  }
+  function applyView() {
+    const root = document.documentElement;
+    root.style.setProperty('--scale', String(prefs.scale));
+    if (prefs.theme === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', prefs.theme);
+    themeToggle.textContent = THEME_LABELS[prefs.theme];
+    zoomOut.disabled = prefs.scale <= 0.7; zoomIn.disabled = prefs.scale >= 1.3;
+  }
+  function stepScale(delta) {
+    const next = Math.round((prefs.scale + delta) * 10) / 10;
+    if (next < 0.7 || next > 1.3) return;
+    prefs.scale = next; applyView(); savePrefs();
+  }
+  zoomOut.addEventListener('click', () => stepScale(-0.1));
+  zoomIn.addEventListener('click', () => stepScale(0.1));
+  themeToggle.addEventListener('click', () => { prefs.theme = THEMES[(THEMES.indexOf(prefs.theme) + 1) % THEMES.length]; applyView(); savePrefs(); });
+  applyView();
   load();
 })();

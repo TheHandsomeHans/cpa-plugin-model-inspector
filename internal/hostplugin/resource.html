@@ -10,12 +10,15 @@
 <body>
 <main class="app">
 <header class="top">
-<div class="brand"><span class="logo"><!-- EMBEDDED_ICON --></span><div><h1>Model Inspector</h1><p class="sub">Compare config, vendor data and core catalog per model, then apply reviewed changes.</p></div></div>
+<div class="brand"><span class="logo"><!-- EMBEDDED_ICON --></span><div><h1>Model Inspector</h1><p class="sub">Compare config, vendor data and CLIProxyAPI catalog per model, then apply reviewed changes.</p></div></div>
 <div class="toolbar">
 <button id="refresh" type="button" class="btn">↻ Refresh</button>
 <button id="catalog-refresh" type="button" class="btn">⟳ models.dev</button>
 <button id="backup" type="button" class="btn">⤓ Export config</button>
 <label class="btn file">⤒ Import config<input id="import-file" type="file" accept=".yaml,.yml,application/yaml,text/yaml"></label>
+<button id="zoom-out" type="button" class="btn" aria-label="Smaller text">A−</button>
+<button id="zoom-in" type="button" class="btn" aria-label="Larger text">A+</button>
+<button id="theme-toggle" type="button" class="btn">Theme: System</button>
 </div>
 </header>
 <p id="catalog-status" class="statusline" role="status" aria-live="polite">models.dev catalog: not loaded.</p>
@@ -23,6 +26,7 @@
 <section class="panel changes" aria-labelledby="changes-title">
 <div class="changes-head"><h2 id="changes-title">Changes</h2><span id="pending-status" class="pill" role="status" aria-live="polite">No pending changes.</span>
 <div class="toolbar"><button id="preview" type="button" class="btn primary">Review &amp; apply</button> <button id="queue-missing" type="button" class="btn">Queue missing vendor values</button> <button id="clear-pending" type="button" class="btn ghost">Discard all</button></div></div>
+<p class="hint">Browsers cannot open a folder; open the saved file from your file manager.</p>
 <div id="import-panel" class="subpanel" hidden><div id="import-summary"></div><label class="check"><input id="import-backup" type="checkbox" checked> Download the current config before replacing it</label><div class="toolbar"><button id="import-confirm" type="button" class="btn danger" disabled>Replace config with this file</button> <button id="import-cancel" type="button" class="btn ghost">Cancel import</button></div></div>
 <div id="preview-result"></div>
 <div class="toolbar"><button id="apply" type="button" class="btn primary" disabled>Apply previewed changes</button></div>
@@ -45,7 +49,7 @@
 <h2 id="model-title" class="sr">Model</h2>
 <div class="picker"><button id="prev" type="button" class="btn icon" aria-label="Previous model">‹</button><label class="grow"><span class="sr">Model</span><select id="model-select"></select></label><button id="next" type="button" class="btn icon" aria-label="Next model">›</button><span id="result-count" class="muted" aria-live="polite"></span></div>
 <div id="model-info" class="model-info"></div>
-<div id="strip" class="cards" aria-label="Comparison: current config, vendor, core catalog"></div>
+<div id="strip" class="cards" aria-label="Comparison: current config, vendor, CLIProxyAPI catalog"></div>
 </section>
 <details class="panel fold"><summary>Inventory summary and credentials</summary>
 <div id="summary" class="summary"></div>
@@ -55,7 +59,7 @@
 </details>
 <details class="panel fold"><summary>How matching and values work</summary>
 <p>When this page opens, the public models.dev catalog is downloaded (at most once per 24 hours, no credentials sent) and every reported model is looked up by its ID at first-party providers such as anthropic, openai or google. A model counts as <strong>matched</strong> only if exactly one first-party entry has the identical ID, or the same ID up to letter case (shown as its own rule). For an alias, the upstream model name is matched. Similar IDs are only <strong>suggestions</strong>. models.dev is a supplementary reference, not proof of manufacturer specifications or account access.</p>
-<p>The <strong>core catalog</strong> card shows the core's own model definitions, which the core applies when the config sets no value. OpenAI-compatible providers have no core catalog entry.</p>
+<p>The <strong>CLIProxyAPI catalog</strong> card shows the core's own model definitions, which the core applies when the config sets no value. OpenAI-compatible providers have no CLIProxyAPI catalog entry.</p>
 <p>What can be edited depends on the core config schema: OpenAI-compatible models (display name, context window, modalities, reasoning levels and budget), models listed in Claude, Codex, Gemini, xAI or Meta API-key groups (display name, context window, reasoning levels and budget), and OAuth channels (context window only). The core has no per-model field for output limits or capabilities. Every edit is queued; nothing is written before you confirm a preview. Writes use <code>If-Match</code>, so a config changed in the meantime is never overwritten.</p>
 </details>
 <details class="panel fold"><summary>Manual models.dev lookup</summary>

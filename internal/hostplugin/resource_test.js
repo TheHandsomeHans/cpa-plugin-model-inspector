@@ -16,6 +16,7 @@ class Node {
   insertBefore(child, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, child); return child; }
   get options() { return this.children; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
+  removeAttribute(name) { delete this.attributes[name]; }
   addEventListener(type, fn) { this.listeners[type] = fn; }
   fire(type, event) { assert.ok(this.listeners[type], type); return this.listeners[type](event); }
   click() {}
@@ -34,21 +35,27 @@ const IDS = ['status', 'results', 'summary', 'search', 'provider-tabs', 'kind', 
   'reference-start', 'reference-check', 'reference-cancel', 'reference-status', 'reference-result', 'reference-provider', 'reference-model',
   'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'preview-result', 'apply',
   'backup', 'apply-status', 'history', 'export-history', 'key-box', 'key-input', 'key-submit',
-  'import-file', 'import-panel', 'import-summary', 'import-backup', 'import-confirm', 'import-cancel'];
-function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DISPLAY'}}), reply, throwsStorage = false, downloads = null} = {}) {
+  'import-file', 'import-panel', 'import-summary', 'import-backup', 'import-confirm', 'import-cancel', 'zoom-out', 'zoom-in', 'theme-toggle'];
+function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DISPLAY'}}), reply, throwsStorage = false, throwsWrite = false, downloads = null, picker = null, viewPrefs = null} = {}) {
   const nodes = Object.fromEntries(IDS.map(id => [id, new Node('div')]));
   nodes['import-backup'].checked = true;
   const calls = [], timers = [];
-  const document = {getElementById: id => { assert.ok(nodes[id], id); return nodes[id]; }, createElement: tag => new Node(tag), body: new Node('body')};
-  const localStorage = {getItem: key => { assert.equal(key, 'cli-proxy-auth'); if (throwsStorage) throw Error('private'); return auth; }, setItem: () => { throw Error('storage write'); }, removeItem: () => { throw Error('storage write'); }};
+  const root = new Node('html');
+  const document = {getElementById: id => { assert.ok(nodes[id], id); return nodes[id]; }, createElement: tag => new Node(tag), body: new Node('body'), documentElement: root};
+  // Only the view preference may be written; any other write is recorded and fails.
+  const viewStore = viewPrefs === null ? {} : {'model-inspector.view': viewPrefs}, storageWrites = [], badWrites = [];
+  const localStorage = {
+    getItem: key => key === 'cli-proxy-auth' ? (throwsStorage ? (() => { throw Error('private'); })() : auth) : (throwsStorage ? (() => { throw Error('private'); })() : viewStore[key] === undefined ? null : viewStore[key]),
+    setItem: (key, value) => { if (key !== 'model-inspector.view') { badWrites.push(key); throw Error('storage write'); } if (throwsWrite) throw Error('quota'); viewStore[key] = value; storageWrites.push(value); },
+    removeItem: () => { throw Error('storage write'); }};
   const fetch = async (url, options) => { calls.push({url, options}); return reply(url, options); };
-  const context = {document, localStorage, fetch, Date, Set, Map, Promise, Number, setTimeout: fn => timers.push(fn)};
+  const context = {document, localStorage, fetch, Date, Set, Map, Promise, Number, setTimeout: fn => timers.push(fn), showSaveFilePicker: picker};
   if (downloads) {
     context.Blob = class { constructor(parts) { downloads.push(parts.join('')); } };
     context.URL = {createObjectURL: () => 'blob:test', revokeObjectURL: () => {}};
   }
   vm.runInNewContext(script, context, {filename: 'resource.js'});
-  return {nodes, calls, timers};
+  return {nodes, calls, timers, root, viewStore, storageWrites, badWrites};
 }
 const ok = data => async () => ({ok: true, status: 200, json: async () => data});
 const reply = (data, status = 200, headers = {}) => ({ok: status >= 200 && status < 300, status, headers: {get: name => headers[name.toLowerCase()] || null},
@@ -108,7 +115,7 @@ async function run() {
   assert.ok(text(n['model-info']).includes(evil));
   assert.match(text(n['model-info']), /native model ID/);
   assert.equal(n.strip.children.length, 3);
-  assert.match(cardText(n, 2), /Core catalog unavailable/);
+  assert.match(cardText(n, 2), /CLIProxyAPI catalog unavailable/);
   for (const node of Object.values(n)) assert.ok(!findAll(node, x => x.tag === 'img').length);
   assert.equal(n.prev.disabled, true); assert.equal(n.next.disabled, false);
   n.next.fire('click'); await settle();
@@ -184,6 +191,10 @@ async function run() {
   await twoSectionChecks();
   await familyChecks();
   await importChecks();
+  await viewChecks();
+  await saveChecks();
+  await visionChecks();
+  await liveChecks();
   const many = setup({reply: server({inventory: {credentials: [{credential_id: 'id', provider: 'p', auth_kind: 'api_key', models_state: 'known', models: Array.from({length: 505}, (_, i) => 'model-' + i)}]}})});
   await settle(); assert.equal(optionCount(many.nodes['model-select']), 505);
   const initialMs = Number(process.hrtime.bigint() - start) / 1e6;
@@ -256,14 +267,14 @@ async function matchingChecks(evil) {
   // First pair: claude-x at claude; three cards side by side.
   assert.match(text(m.nodes['model-info']), /models\.dev: anthropic \/ claude-x \(exact ID at the only first-party/);
   // A claude API-key pair is looked up in api-keys/claude; not editable here, but the core defaults show.
-  assert.match(cardText(m.nodes, 0), /could not be read.*Context window +Core default: +1,000,000/);
+  assert.match(cardText(m.nodes, 0), /could not be read.*Context window +CLIProxyAPI default: +1,000,000/);
   assert.ok(m.calls.some(c => c.url === '/v8/management/config/api-keys/claude'));
   assert.match(cardText(m.nodes, 1), /Vendor.*Context window +200,000/);
-  assert.match(cardText(m.nodes, 2), /Core model definition for channel claude.*Display name +Claude X.*Context window +1,000,000.*Max output tokens +64,000/);
+  assert.match(cardText(m.nodes, 2), /CLIProxyAPI model definition for channel claude.*Display name +Claude X.*Context window +1,000,000.*Max output tokens +64,000/);
   assert.equal(m.calls.filter(c => c.url.endsWith('/model-definitions/claude')).length, 1);
   await choose(m.nodes, 'custom', 'claude-x');
   assert.match(text(m.nodes['model-info']), /Claude-X \(same ID up to letter case/);
-  assert.match(cardText(m.nodes, 2), /Not in the core catalog for channel custom|Core catalog unavailable/);
+  assert.match(cardText(m.nodes, 2), /Not in the CLIProxyAPI catalog for channel custom|CLIProxyAPI catalog unavailable/);
   await choose(m.nodes, 'claude', 'shared');
   assert.match(text(m.nodes['model-info']), /ambiguous.*Suggestions only, not used: a \/ shared/);
   assert.ok(text(m.nodes['model-info']).includes(evil));
@@ -324,11 +335,11 @@ async function aliasChecks() {
   await settle();
   assert.deepEqual(planBodies[0].targets, [{provider: 'claude', model_id: 'my-sonnet', match_id: 'claude-sonnet-x'}]);
   assert.match(text(x.nodes['model-info']), /global alias oauth\.model-alias\/claude: claude-sonnet-x → my-sonnet \(fork: original also listed\)/);
-  assert.match(cardText(x.nodes, 0), /Context window not set · core default: 1000000/);
+  assert.match(cardText(x.nodes, 0), /Context window not set · CLIProxyAPI default: 1000000/);
   assert.match(cardText(x.nodes, 1), /anthropic \/ claude-sonnet-x.*Context window +900,000/);
   assert.match(cardText(x.nodes, 2), /Reasoning levels +low +high/);
   // OAuth: only the context window is editable; other rows show the core default and why.
-  assert.match(cardText(x.nodes, 0), /Reasoning levels +Core default: +low +high OAuth channels: the core only allows the context window here/);
+  assert.match(cardText(x.nodes, 0), /Reasoning levels +CLIProxyAPI default: +low +high OAuth channels: the core only allows the context window here/);
   assert.equal(findAll(x.nodes.strip.children[0], node => node.tag === 'input').length, 1);
 }
 
@@ -386,8 +397,8 @@ async function correctionChecks() {
   assert.match(cardText(n, 0), /Max output tokens — The core has no per-model output-limit field/);
   assert.match(text(n['model-info']), /Config entry: cfg\[m1\]/);
   const inputs = () => findAll(n.strip.children[0], node => node.tag === 'input');
-  // display name, context and 5 input types (the fake proposes three fields); unproposed rows explain why
-  assert.equal(inputs().length, 7);
+  // display name, context, the vision switch and 5 input types (the fake proposes three fields); unproposed rows explain why
+  assert.equal(inputs().length, 8);
   assert.match(cardText(n, 0), /Output types — Not configurable for this entry/);
   // Editing queues the change; the old value is struck through; revert unqueues.
   const byLabel = label => findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === label)[0];
@@ -510,7 +521,7 @@ async function twoSectionChecks() {
   await x.nodes.preview.fire('click'); await settle();
   await x.nodes.apply.fire('click'); await settle();
   assert.deepEqual(puts, ['"r1"', '"r2"']);
-  assert.match(x.nodes['apply-status'].textContent, /Saved and read back/);
+  assert.match(x.nodes['apply-status'].textContent, /Saved and read back.*CLIProxyAPI reloads within about a second.*save their model dialog in EasyCLIProxyAPI again/);
   assert.equal(x.nodes.history.children.length, 2);
   // Sections previewed at different revisions are not written at all.
   await x.nodes['queue-missing'].fire('click'); await settle();
@@ -605,8 +616,8 @@ async function thinkingSeedChecks() {
   const queued = findAll(n.pending, node => node.tag === 'li').map(li => li.textContent.trim()).sort();
   assert.deepEqual(queued, [
     'claude / opus-y: Thinking budget max → 32000',
-    'claude / opus-y: Thinking budget min → 1024 (copied from core catalog)',
-    'claude / opus-y: Thinking can be turned off (0) → yes (copied from core catalog)']);
+    'claude / opus-y: Thinking budget min → 1024 (copied from CLIProxyAPI catalog)',
+    'claude / opus-y: Thinking can be turned off (0) → yes (copied from CLIProxyAPI catalog)']);
 }
 
 // Whole-file import: summary first, backup download, PUT config.yaml with If-Match.
@@ -675,6 +686,199 @@ async function importChecks() {
   plain.nodes['import-backup'].checked = false;
   await plain.nodes['import-confirm'].fire('click'); await settle();
   assert.equal(puts.length, writes + 1);
+}
+
+// View preferences: text size and theme. The only storage write is the view key.
+async function viewChecks() {
+  const inventory = {credentials: [{credential_id: 'v1', provider: 'claude', auth_kind: 'api_key', models_state: 'known', models: ['m']}]};
+  const x = setup({reply: server({inventory})});
+  await settle();
+  const n = x.nodes;
+  assert.equal(x.root.style.props['--scale'], '1');
+  assert.equal(x.root.attributes['data-theme'], undefined);
+  assert.equal(n['theme-toggle'].textContent, 'Theme: System');
+  n['zoom-in'].fire('click');
+  assert.equal(x.root.style.props['--scale'], '1.1');
+  assert.deepEqual(JSON.parse(x.viewStore['model-inspector.view']), {scale: 1.1, theme: 'system'});
+  for (let i = 0; i < 10; i++) n['zoom-in'].fire('click');
+  assert.equal(x.root.style.props['--scale'], '1.3'); assert.equal(n['zoom-in'].disabled, true);
+  for (let i = 0; i < 20; i++) n['zoom-out'].fire('click');
+  assert.equal(x.root.style.props['--scale'], '0.7'); assert.equal(n['zoom-out'].disabled, true);
+  assert.deepEqual(JSON.parse(x.viewStore['model-inspector.view']), {scale: 0.7, theme: 'system'});
+  // Theme cycles system -> light -> dark -> system.
+  n['theme-toggle'].fire('click');
+  assert.equal(x.root.attributes['data-theme'], 'light'); assert.equal(n['theme-toggle'].textContent, 'Theme: Light');
+  n['theme-toggle'].fire('click');
+  assert.equal(x.root.attributes['data-theme'], 'dark'); assert.equal(n['theme-toggle'].textContent, 'Theme: Dark');
+  n['theme-toggle'].fire('click');
+  assert.equal(x.root.attributes['data-theme'], undefined); assert.equal(n['theme-toggle'].textContent, 'Theme: System');
+  assert.equal(x.badWrites.length, 0, 'only the view key may be written');
+  // A remembered choice applies on load; invalid values fall back to the defaults.
+  const seeded = setup({reply: server({inventory}), viewPrefs: JSON.stringify({scale: 1.2, theme: 'dark'})});
+  await settle();
+  assert.equal(seeded.root.style.props['--scale'], '1.2'); assert.equal(seeded.root.attributes['data-theme'], 'dark');
+  const junk = setup({reply: server({inventory}), viewPrefs: JSON.stringify({scale: 9, theme: 'pink'})});
+  await settle();
+  assert.equal(junk.root.style.props['--scale'], '1'); assert.equal(junk.root.attributes['data-theme'], undefined);
+  // Storage that throws on write: the page works and the change applies to this page.
+  const readOnly = setup({reply: server({inventory}), throwsWrite: true});
+  await settle();
+  readOnly.nodes['zoom-in'].fire('click'); readOnly.nodes['theme-toggle'].fire('click');
+  assert.equal(readOnly.root.style.props['--scale'], '1.1'); assert.equal(readOnly.root.attributes['data-theme'], 'light');
+  assert.ok(optionCount(readOnly.nodes['model-select']) > 0);
+  // Storage that throws on read: defaults apply and the page still responds.
+  const noStorage = setup({throwsStorage: true, reply: () => { throw Error('must not fetch'); }});
+  await tick();
+  noStorage.nodes['zoom-out'].fire('click');
+  assert.equal(noStorage.root.style.props['--scale'], '0.9');
+  assert.match(noStorage.nodes.status.textContent, /authentication is unavailable/);
+}
+
+// Export and backup use the save dialog when offered; otherwise a download.
+async function saveChecks() {
+  const inventory = {credentials: []};
+  const config = async (url, options) => url === '/v8/management/config.yaml' && options.method === 'GET' ? reply('api-keys: {}\n', 200, {etag: '"s"'}) : undefined;
+  const written = [], pickerCalls = [];
+  let mode = 'ok';
+  const picker = async options => {
+    pickerCalls.push(options);
+    if (mode === 'abort') { const e = Error('aborted'); e.name = 'AbortError'; throw e; }
+    if (mode === 'fail') throw Error('picker failed');
+    return {name: 'chosen.yaml', createWritable: async () => ({write: async t => { written.push(t); }, close: async () => {}})};
+  };
+  const downloads = [];
+  const x = setup({reply: server({inventory, extra: config}), downloads, picker});
+  await settle();
+  const n = x.nodes;
+  await n.backup.fire('click'); await settle();
+  assert.match(n['apply-status'].textContent, /^Saved as chosen\.yaml in the folder you chose\. It contains upstream API keys/);
+  assert.deepEqual(written, ['api-keys: {}\n']); assert.equal(downloads.length, 0);
+  assert.match(pickerCalls[0].suggestedName, /^cliproxyapi-config-.*\.yaml$/);
+  assert.equal(JSON.stringify(pickerCalls[0].types[0].accept), '{"application/yaml":[".yaml"]}');
+  mode = 'abort';
+  await n.backup.fire('click'); await settle();
+  assert.equal(n['apply-status'].textContent, 'Export cancelled.'); assert.equal(downloads.length, 0);
+  mode = 'fail';
+  await n.backup.fire('click'); await settle();
+  assert.match(n['apply-status'].textContent, /^Downloaded cliproxyapi-config-.*\.yaml to your browser's download folder \(the browser decides the location\)\. It contains/);
+  assert.equal(downloads.length, 1);
+  mode = 'ok';
+  await n['export-history'].fire('click'); await settle();
+  assert.match(n['apply-status'].textContent, /^Saved as chosen\.yaml in the folder you chose\. It contains no secrets\.$/);
+  assert.equal(JSON.stringify(pickerCalls[pickerCalls.length - 1].types[0].accept), '{"application/json":[".json"]}');
+  // No picker: the download fallback is used.
+  const plain = setup({reply: server({inventory, extra: config}), downloads});
+  await settle();
+  await plain.nodes.backup.fire('click'); await settle();
+  assert.match(plain.nodes['apply-status'].textContent, /^Downloaded cliproxyapi-config-/);
+  assert.equal(downloads.length, 2);
+  // Import: a cancelled backup save stops the import; a saved one lets it proceed.
+  const puts = [];
+  const importExtra = async (url, options) => {
+    if (url !== '/v8/management/config.yaml') return undefined;
+    if (options.method === 'GET') return reply('a: 1\n', 200, {etag: '"i"'});
+    puts.push(options); return reply({status: 'ok'}, 200);
+  };
+  mode = 'abort';
+  const imp = setup({reply: server({inventory, extra: importExtra}), picker});
+  await settle();
+  imp.nodes['import-file'].files = [{name: 'in.yaml', size: 5, text: async () => 'a: 2\n'}];
+  await imp.nodes['import-file'].fire('change'); await settle();
+  await imp.nodes['import-confirm'].fire('click'); await settle();
+  assert.match(imp.nodes['apply-status'].textContent, /backup save was cancelled, so nothing was imported/);
+  assert.equal(puts.length, 0); assert.equal(imp.nodes['import-confirm'].disabled, false);
+  mode = 'ok'; written.length = 0;
+  await imp.nodes['import-confirm'].fire('click'); await settle();
+  assert.deepEqual(written, ['a: 1\n']); assert.equal(puts.length, 1);
+}
+
+// Vision follows the input-modalities proposal of OpenAI-compatible models only.
+async function visionChecks() {
+  const inventory = {credentials: [{credential_id: 'vk', provider: 'openai-compatible-acme', auth_kind: 'api_key', models_state: 'known', models: ['m1']}]};
+  const source = {RetrievedAt: 't'};
+  const exact = {status: 'exact', match: {provider_id: 'vendor', model_id: 'm1', rule: 'exact_first_party'}, candidates: []};
+  const matches = {catalog: {state: 'fresh', source}, models: [{provider: 'openai-compatible-acme', model_id: 'm1', credential_count: 1, match: exact,
+    reference: {source, provider_id: 'vendor', model_id: 'm1', input_modalities: {Present: true, Value: ['text', 'image']}}}]};
+  const extra = async (url, options) => {
+    if (url === '/v8/management/config/api-keys/openai-compatibility' && options.method === 'GET') return reply('[{"name":"acme","models":[{"name":"m1","input-modalities":["text"]}]}]', 200, {etag: '"vv"'});
+    if (url.endsWith('/plan')) {
+      const body = JSON.parse(options.body);
+      return reply({targets: body.targets.map(t => ({provider: t.provider, model_id: t.model_id, path: 'cfg[m1]', match_status: 'exact', proposals: [
+        {field: 'input-modalities', current: ['text'], current_present: true, proposed: ['text', 'image'], status: 'differs'}]}))});
+    }
+    return undefined;
+  };
+  const x = setup({reply: server({inventory, matches, extra})});
+  await settle();
+  const n = x.nodes;
+  const vision = () => findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'Vision (image input)')[0];
+  assert.equal(vision().checked, false);
+  assert.match(cardText(n, 1), /Vision \(image input\) +✓ yes/);
+  vision().checked = true; vision().fire('change');
+  assert.equal(vision().checked, true);
+  assert.match(text(n.pending), /Input types → text, image/);
+  vision().checked = false; vision().fire('change');
+  assert.equal(n.pending.children.length, 0); assert.equal(vision().checked, false);
+  // Other providers: read-only, with the reason.
+  const claudeExtra = async (url, options) => {
+    if (url === '/v8/management/config/api-keys/claude' && options.method === 'GET') return reply('[]', 200, {etag: '"c"'});
+    if (url.endsWith('/plan')) return reply({targets: JSON.parse(options.body).targets.map(t => ({provider: t.provider, model_id: t.model_id, path: 'p', match_status: 'exact', proposals: []}))});
+    return undefined;
+  };
+  const claude = setup({reply: server({inventory: {credentials: [{credential_id: 'c1', provider: 'claude', auth_kind: 'api_key', models_state: 'known', models: ['c']}]}, extra: claudeExtra})});
+  await settle();
+  assert.match(cardText(claude.nodes, 0), /Vision \(image input\) +— +The core stores vision only as an input type of OpenAI-compatible models\./);
+  assert.equal(findAll(claude.nodes.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'Vision (image input)').length, 0);
+}
+
+// Live values: the api-call result is parsed in memory; a failure keeps models.dev values.
+async function liveChecks() {
+  const inventory = {credentials: [{credential_id: 'l1', provider: 'claude', auth_kind: 'api_key', models_state: 'known', models: ['live-a', 'live-b']}]};
+  const apiCalls = [], liveCalls = [];
+  let apiFail = false;
+  const extra = async (url, options) => {
+    if (url === '/v8/management/requests/api-call') {
+      apiCalls.push(JSON.parse(options.body));
+      return apiFail ? reply({error: 'failed'}, 500) : reply({status_code: 200, body: '{"data":[]}'});
+    }
+    if (url === '/v0/management/model-inspector/live') {
+      const body = JSON.parse(options.body); liveCalls.push(body);
+      return reply({found: true, model_id: body.model_id, values: {display_name: 'Live Name', context_length: 777000, input_modalities: ['text', 'image'], reasoning: true}});
+    }
+    if (url === '/v8/management/config/api-keys/claude' && options.method === 'GET') return reply('[]', 200, {etag: '"l"'});
+    if (url.endsWith('/plan')) {
+      const body = JSON.parse(options.body);
+      return reply({targets: body.targets.map(t => ({provider: t.provider, model_id: t.model_id, path: 'p', match_status: 'exact',
+        reference_values: {source: {RetrievedAt: 't'}, provider_id: 'anthropic', model_id: t.model_id, context_limit: {Present: true, Value: 200000}, name: {Present: true, Value: 'Models dev name'}},
+        live_request: {auth_index: 'AI1', method: 'GET', url: 'https://api.example.test/v1/models', header: {Authorization: 'Bearer $TOKEN$'}, format: 'openai'},
+        proposals: []}))});
+    }
+    return undefined;
+  };
+  const x = setup({reply: server({inventory, extra})});
+  await settle();
+  const n = x.nodes;
+  assert.deepEqual(apiCalls[0], {auth_index: 'AI1', method: 'GET', url: 'https://api.example.test/v1/models', header: {Authorization: 'Bearer $TOKEN$'}});
+  assert.deepEqual(liveCalls[0], {format: 'openai', model_id: 'live-a', body: '{"data":[]}'});
+  assert.match(cardText(n, 1), /Provider \(live\)/);
+  assert.match(cardText(n, 1), /Display name +Live Name +live/);
+  assert.match(cardText(n, 1), /Context window +777,000 +live/);
+  assert.match(cardText(n, 1), /Input types +text +image +live/);
+  assert.match(cardText(n, 1), /Vision \(image input\) +✓ yes/);
+  assert.match(cardText(n, 1), /✓ Reasoning/);
+  for (const node of Object.values(n)) assert.ok(!text(node).includes('$TOKEN$') && !text(node).includes('{"data"'), 'provider call rendered');
+  // One api-call per URL and auth index for the page load.
+  await choose(n, 'claude', 'live-b');
+  assert.equal(apiCalls.length, 1, 'api-call cached per URL and auth index');
+  assert.equal(liveCalls[1].model_id, 'live-b');
+  // A failing api-call leaves the page working with models.dev values only.
+  apiFail = true;
+  const failing = setup({reply: server({inventory, extra})});
+  await settle();
+  assert.match(cardText(failing.nodes, 1), /Context window +200,000 +models\.dev/);
+  assert.ok(!cardText(failing.nodes, 1).includes('Live Name'));
+  assert.equal(failing.nodes['apply-status'].textContent, '');
+  assert.equal(optionCount(failing.nodes['model-select']), 2);
 }
 
 run().catch(err => { process.stderr.write(String(err.stack || err)); process.exitCode = 1; });

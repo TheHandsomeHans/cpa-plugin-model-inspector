@@ -37,6 +37,11 @@ As of 26 November 2026, updated 28 November 2026.
   - The app's own capability catalogs are models.dev and LiteLLM.
   - Its own plugin update check does not use the core's `store-auth`.
 
+- Core `POST /v8/management/requests/api-call` (`api_tools.go`, v8.1.8): body `{auth_index, method, url, header, data}`; only the literal `$TOKEN$` in header values and `data` is replaced with the credential's key. Configured group headers and base URL are not applied by the core. Timeout 60 s, no URL allowlist, unbounded body. Answer `{status_code, header, body}`. API-key entries carry `auth_index` in `GET /v8/management/config/api-keys/...` reads.
+- Core reload after a config write: asynchronous; the file watcher debounces 150 ms and rebuilds clients. There is no event stream for config or model changes. `POST /v8/management/models/refresh` refreshes the remote catalogs only.
+- Per-model output limits, capabilities and request parameter mappings exist in the core only as `payload` rules (`default`/`override`/`filter`/`replace` with model patterns). They rewrite every request for that model; the plugin does not write them (user decision, 28 November 2026).
+- EasyCLIProxyAPI client configs (source `router-for-me/EasyCLIProxyAPI`): zcode reads `~/.zcode/v2/provider_config.json`, which ECPA writes only when the user saves its ZCode model dialog. It holds context window, max output tokens, input types, capability flags and the reasoning mapping. Plugin pages have no IPC bridge to trigger that save. Client sync stays with ECPA (user decision).
+
 ## Capability matrix
 
 | Source / channel | Inventory | Account/plan limit | Write path |

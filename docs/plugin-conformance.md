@@ -47,6 +47,7 @@ Status: **met**, **deviation** (with the reason), **n/a**, or **not verifiable**
 |---|---|---|
 | Never log secrets, tokens, raw credential JSON or sensitive bodies | met | The plugin does not log. Callbacks used: `host.auth.models`, `host.auth.list`. |
 | Prefer `host.http.*` over plugin-owned HTTP | deviation | models.dev is fetched with `internal/transport`, which caps the body size, allows only one HTTPS host and sends no credentials. `host.http.do` would apply the core's proxy settings, but it buffers the whole response into the JSON envelope. Switching to `host.http.do_stream` with the same caps is possible later. Until then, a core-level proxy is not used for the models.dev download. |
+| Live provider lookups | met | The browser uses the core's own `api-call` management proxy with the credential's `auth_index` (the key never leaves the core); the plugin's `/live` route only parses the answer with bounds. |
 | Forward `host_callback_id` when calling `host.model.*` from `management.handle` | n/a | No model calls; no inference in the plugin. |
 
 ## EasyCLIProxyAPI desktop app

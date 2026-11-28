@@ -30,18 +30,19 @@ type planRequest struct {
 }
 
 type planTarget struct {
-	Provider    string                 `json:"provider"`
-	ModelID     string                 `json:"model_id"`
-	Path        string                 `json:"path,omitempty"`
-	Error       string                 `json:"error,omitempty"`
-	Upstream    string                 `json:"upstream,omitempty"` // list sections: configured name behind an alias
-	Alias       string                 `json:"alias,omitempty"`    // list sections: configured alias
-	MatchID     string                 `json:"match_id"`           // ID that was matched against models.dev
-	MatchStatus matching.Status        `json:"match_status"`
-	Reference   *matching.Ref          `json:"reference,omitempty"`
-	Values      *referenceResult       `json:"reference_values,omitempty"`
-	OutputLimit any                    `json:"output_limit,omitempty"` // read-only: no core field exists
-	Proposals   []configpatch.Proposal `json:"proposals"`
+	Provider    string                   `json:"provider"`
+	ModelID     string                   `json:"model_id"`
+	Path        string                   `json:"path,omitempty"`
+	Error       string                   `json:"error,omitempty"`
+	Upstream    string                   `json:"upstream,omitempty"` // list sections: configured name behind an alias
+	Alias       string                   `json:"alias,omitempty"`    // list sections: configured alias
+	MatchID     string                   `json:"match_id"`           // ID that was matched against models.dev
+	MatchStatus matching.Status          `json:"match_status"`
+	Reference   *matching.Ref            `json:"reference,omitempty"`
+	Values      *referenceResult         `json:"reference_values,omitempty"`
+	LiveRequest *configpatch.LiveRequest `json:"live_request,omitempty"`
+	OutputLimit any                      `json:"output_limit,omitempty"` // read-only: no core field exists
+	Proposals   []configpatch.Proposal   `json:"proposals"`
 }
 
 const reencodeWarning = "On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8."
@@ -130,6 +131,7 @@ func (p *Plugin) propose(kind configpatch.Kind, section any, targets []configpat
 			continue
 		}
 		e.Path = loc.Path
+		e.LiveRequest = configpatch.LiveRequestFor(kind, section, loc)
 		e.Upstream, e.Alias = configpatch.ModelNames(section, loc)
 		// An alias hides the vendor ID; match the upstream name instead.
 		e.MatchID = t.ModelID

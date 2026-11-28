@@ -4,8 +4,8 @@
 # client. No token, no network, no running core. Requires the isolated core
 # checkout and its module cache under build/ (see README).
 param(
-    [string] $ReleaseDirectory = 'dist/release-0.3.0',
-    [string] $Version = '0.3.0'
+    [string] $ReleaseDirectory = 'dist/release-0.4.0',
+    [string] $Version = '0.4.0'
 )
 $ErrorActionPreference = 'Stop'
 $project = Split-Path -Parent $PSScriptRoot

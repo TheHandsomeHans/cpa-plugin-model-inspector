@@ -101,7 +101,7 @@ Copy-Item "$core\plugins" $backup -Recurse
 1. **Read only:**
    - Check that the inventory, providers and models look plausible.
    - Wait until the top shows "models.dev catalog retrieved … (current)".
-   - Pick a few well-known models in the **Model** dropdown and compare the three cards: Current, Vendor, Core catalog.
+   - Pick a few well-known models in the **Model** dropdown and compare the three cards: Current, Vendor, CLIProxyAPI catalog.
 2. **One single change:**
    1. Pick an OpenAI-compatible model whose badge says "models.dev match".
    2. In the **Current** card, click **Use vendor value** under **Context window**. The old value now appears struck through in red, and the change is queued.
