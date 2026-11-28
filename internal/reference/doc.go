@@ -33,7 +33,7 @@ package reference
 
 // ReferenceCaveat is the fixed qualification that applies to every value this
 // package returns. Callers should surface it wherever models.dev data is shown.
-const ReferenceCaveat = "models.dev ist eine ergänzende strukturierte Referenz, kein Nachweis von Account-Entitlement, Tarif, Live-Upstream-Fähigkeit oder Herstellerspezifikation und keine Schreibfreigabe."
+const ReferenceCaveat = "models.dev is a supplementary structured reference; it is no proof of account entitlement, plan, live upstream capability or vendor specification, and no permission to write."
 
 // DefaultOrigin is the public origin used when ParseOptions.Origin is empty.
 // Parse never fetches it; the caller decides whether and when to download.

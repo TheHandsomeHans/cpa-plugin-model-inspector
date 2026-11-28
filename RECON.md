@@ -1,52 +1,71 @@
 # Reconnaissance
 
-Stand: 26. November 2026. Dies beschreibt einen Entwicklungsstand, keine Freigabe zum Laden in die produktive Instanz.
+As of 26 November 2026, updated 28 November 2026.
 
-## Lokale Zielinstallation
+## Local target installation
 
-- Windows amd64; Go 1.27.0 und GCC 13.2.0 sind für Builds verfügbar.
-- Das untersuchte GUI-Programm trägt die Dateiversion 0.3.120.
-- Die installierte Core-EXE meldet über Go-Buildmetadaten Version 8.1.4, Commit `38fe929502f19f7cce03c69c19aacddf30f1ef5e`, Go 1.26.10 und `vcs.modified=true`. Eine danebenliegende Versionsdatei nennt abweichend 8.1.3. Der öffentliche Commit ist daher eine Referenz, kein vollständiger Nachweis des binären Quellstands.
-- Im Plugin-Verzeichnis liegt eine `model-meta-sync-v0.4.2.dll`; ob sie tatsächlich aktiviert ist, wurde nicht ermittelt. Ohne Koordination keinen konkurrierenden Konfigurationsschreibprozess aktivieren.
-- Die laufende Instanz, deren Konfiguration und Credentials wurden nicht verändert. Native Plugins laufen im Core-Prozess und können diesen bei Fehlern beeinträchtigen. Entwicklungsladungen gehören ausschließlich in einen eigenständig isolierten Test-Core.
+- Windows amd64; Go 1.27.0 and GCC 13.2.0 are available for builds.
+- Desktop app: file version 0.3.120 at the first check. The app's update records later show app v0.3.121 and core v8.1.8.
+- The installed core executable reported version 8.1.4 in its build metadata, with commit `38fe929502f19f7cce03c69c19aacddf30f1ef5e`, Go 1.26.10 and `vcs.modified=true`.
+  - A version file next to it says 8.1.3.
+  - The public commit is therefore a reference, not proof of the binary's exact source.
+- Plugin folder: `cpa-quota`, `model-sort`, `model-meta-sync-v0.4.2` and `model-inspector`. After the update from 0.1.0 to 0.1.1, both versions sat side by side. The core loads the highest version and deletes the older file itself (`cleanupUnselectedPluginFiles`, core v8.1.8).
+- The running instance, its configuration and credentials were not changed by development work. Native plugins run in the core process; development loads belong in a separate test core only.
 
-## Nachgewiesene Schnittstellen im öffentlichen Referenzstand
+## Interfaces verified in the public reference source
 
-- [Plugin-ABI](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/sdk/pluginabi/types.go): C-ABI 1, RPC-Schema bis 10; `plugin.register`, `management.register` und `management.handle`.
-- [Auth-Callbacks](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/auth_callbacks.go): `host.auth.list` und `host.auth.models` können registrierte Credential-Informationen und zugehörige Modell-IDs liefern. Ein solches Registry-Inventar beweist weder Live-Upstream-Fähigkeiten noch vollständige Tarif-Entitlements; der Auth-Manager kann fehlen. `host.auth.get` liest eine Auth-Datei und ist für das Inventar nicht erforderlich.
-- [Callback-Dispatcher](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/host_callbacks.go): kein allgemeiner `host.config.get`-Callback. `config_yaml` ist Plugin-Konfiguration, nicht automatisch die Core-Gesamtkonfiguration.
-- [Management-Routing](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/management.go): registrierte Management-APIs liegen unter `/v0/management/...`; die statischen Plugin-Ressourcen unter `/v0/resource/plugins/...` sind nicht management-authentifiziert und dürfen keine sensiblen Daten enthalten.
-- [v8 Management-Dokumentation](https://help.router-for.me/management/apiv8): Credentials, Credential-Modelle, Channel-Definitionen und Konfiguration sind getrennte Datenquellen; Konfigurationsschreibzugriffe können Migrationen und Reload auslösen. Eine statische Channel-Definition ist kein Account-Entitlement. Die v8-Config-API unterstützt `ETag` und `If-Match`; bei Listen müssen jedoch ganze Listen ersetzt werden, und die Revisionsprüfung allein deckt Backup und Reload-Verifikation nicht ab.
-- Im untersuchten [OAuth-Schema](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/config/config_types.go) existiert für `oauth.settings.<channel>` ein `max-context-length`-Override mit Name und optionalem Alias. Ein Alias-Treffer hat Vorrang vor einem allgemeinen Namen; gleiche Spezifität wird über die Reihenfolge entschieden. Dieses Feld belegt keine tatsächliche Erweiterung eines Upstream-Limits. Die Sicherheit eines Apply-Pfads und dessen Auswirkung auf alle Routen sind damit noch nicht nachgewiesen.
-- [Windows-Pluginloader im Referenzstand](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/loader_windows.go): Ein logisch beendetes Plugin wird nicht per `FreeLibrary` physisch entladen, da Go-DLL-Runtimes resident bleiben müssen. Der lokale ABI-Test lädt nur in einem separaten Prozess und verzichtet ebenfalls auf `FreeLibrary`; für den modifizierten installierten Core ist das Verhalten nicht nachgewiesen.
-- [Desktop-Plugin-Ressourcen 0.3.120](https://github.com/router-for-me/EasyCLIProxyAPI/blob/v0.3.120/src/services/pluginResources.ts) und [WebView-Einbettung](https://github.com/router-for-me/EasyCLIProxyAPI/blob/v0.3.120/src-tauri/src/plugin_webview.rs): Menüeinträge hängen von der effektiven Plugin-Aktivierung ab; die Child-WebView erhält unter Bedingungen Zugang zur Management-Authentifizierung. Frontend-Code ist entsprechend sicherheitskritisch.
+- [Plugin ABI](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/sdk/pluginabi/types.go): C ABI 1, RPC schema up to 10 (v8.1.8: 11); `plugin.register`, `management.register`, `management.handle`.
+- [Auth callbacks](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/auth_callbacks.go): `host.auth.list` and `host.auth.models` return registered credential information and model IDs.
+  - Such a registry inventory proves neither live upstream capability nor plan entitlements.
+  - `host.auth.get` reads an auth file and is not needed for the inventory.
+- [Callback dispatcher](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/host_callbacks.go): no general `host.config.get`. `config_yaml` is the plugin's own config, not the core config.
+- [Management routing](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/management.go): plugin management APIs live under `/v0/management/...`. Static plugin resources under `/v0/resource/plugins/...` are not management-authenticated and hold no sensitive data.
+- [Management API v8](https://help.router-for.me/management/apiv8):
+  - Credentials, credential models, channel definitions and configuration are separate sources.
+  - Config writes can trigger migrations and a reload.
+  - The config API supports `ETag` and `If-Match`. Lists are always replaced as a whole.
+- OAuth schema ([config_types.go](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/config/config_types.go)): `oauth.settings.<channel>` has a `max-context-length` override with a name and an optional alias.
+  - The core matches entries case-insensitively against the model's exposed ID and its source names (`ResolveOAuthModelSetting`); an alias match wins.
+  - For a global alias (`oauth.model-alias`), the exposed ID is the alias, so `name=<alias>` takes effect.
+- Global aliases: `oauth.model-alias.<channel>[] {name, alias, fork, display-name, force-mapping}`, for OAuth/file-backed channels only. The registry keeps the alias origin internally (`json:"-"`), so it is rebuilt from the config.
+- Core model catalog: `router-for-me/models` (`models.json`, refreshed every 3 hours, embedded fallback). Readable per channel via `GET /v8/management/routing/model-definitions/:channel`. Channels: claude, gemini, vertex, aistudio, codex, kimi, antigravity, xai, copilot, devin, meta. No entries exist for openai-compatible providers.
+- Full config: `GET/PUT /v8/management/config.yaml` with a strong ETag, `If-Match` → 412, and validation (400/422) before a compare-and-swap write.
+- [Windows plugin loader](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/pluginhost/loader_windows.go): a stopped plugin is not unloaded with `FreeLibrary`; Go DLL runtimes stay resident.
+- EasyCLIProxyAPI desktop app (from exe strings):
+  - Plugin pages open in their own webview.
+  - For same-origin pages, the app writes the management key into `localStorage['cli-proxy-auth']` and injects a draggable `<cpa-plugin-controls>` toolbar.
+  - The app's own capability catalogs are models.dev and LiteLLM.
+  - Its own plugin update check does not use the core's `store-auth`.
 
-## Capability-Matrix und offene Nachweise
+## Capability matrix
 
-| Quelle / Channel | Inventar | Account-/Tarifgrenze | Schreibpfad |
+| Source / channel | Inventory | Account/plan limit | Write path |
 |---|---|---|---|
-| Host-Registry, API-Key und OAuth | Modell-IDs pro registriertem Credential über `host.auth.models`, soweit Host sie liefert | Der Referenzhost filtert bei `host.auth.list` API-Key-Einträge ohne Dateipfad; ihr Auth-Typ ist so nicht zuverlässig zugeordnet. Keine vollständige Aussage über deaktivierte Credentials, Live-Upstream oder Tarifgrenzen | Nicht über diesen Callback |
-| Statische OAuth-Channel-Definitionen | Im referenzierten v8-Management dokumentiert | Nicht accountspezifisch | Nicht aus Definitionen ableitbar |
-| Core-Konfiguration, `api-keys.openai-compatibility` | `GET /v8/management/config/api-keys/openai-compatibility` (JSON, Keys im Klartext, ETag = SHA-256 der Rohdatei) | — | `PUT` derselben Route mit `If-Match`, Liste wird ganz ersetzt. Felder pro Modell: `max-context-length`, `display-name`, `input-/output-modalities`, `thinking.levels`. Kein Output-Limit-Feld. Im Test-Core belegt: Schreiben, Gegenlesen, 412 bei veraltetem ETag, Laufzeitwirkung über `/v1beta/models`, Undo |
-| Core-Konfiguration, `oauth.settings.<channel>` | `GET /v8/management/config/oauth/settings` (404, wenn nicht vorhanden) | Override gilt pro Channel und Modellname. Ein Alias-Eintrag hat Vorrang und blockiert die automatische Bearbeitung | `PUT` der ganzen Map mit `If-Match`. Nur `max-context-length`. Im Test-Core belegt einschließlich Laufzeitwirkung und Undo |
-| Hersteller-/Providerreferenzen | Nur bei eindeutig zugeordnetem Modell belegbar | Gateway-/Accountgrenzen nicht automatisch identisch | Referenz ist kein Schreibrecht |
+| Host registry, API key and OAuth | Model IDs per registered credential via `host.auth.models`, as far as the host returns them | The reference host filters API-key entries without a file path from `host.auth.list`; their auth kind is not reliably known. No statement about disabled credentials, live upstream or plan limits | Not through this callback |
+| Core model catalog per channel | `routing/model-definitions/:channel` | Not account-specific | Read-only; applies when the config sets no value |
+| `api-keys.openai-compatibility` | `GET /v8/management/config/api-keys/openai-compatibility` (JSON, keys in plain text, ETag = SHA-256 of the raw file) | — | `PUT` with `If-Match`; the list is replaced whole. Per model: `max-context-length`, `display-name`, input/output modalities, `thinking.levels`; no output-limit field. Verified on the test core: write, read-back, 412 on a stale ETag, runtime effect via `/v1beta/models`, undo |
+| `oauth.settings.<channel>` | `GET /v8/management/config/oauth/settings` (404 if absent) | Override per channel and exposed model ID. An existing alias entry takes precedence and blocks automatic editing | `PUT` of the whole map with `If-Match`; `max-context-length` only. Verified on the test core, including runtime effect and undo |
+| Vendor/provider references | Only for an unambiguously matched model | Gateway and account limits are not automatically identical | A reference is no permission to write |
 
-Ein separates Test-Core-Abbild der lokal installierten EXE lud und registrierte die DLL nach Behebung eines fehlenden Metadatenfeldes. Zwei synthetische Codex-OAuth-Fixtures erschienen getrennt; die synthetische OpenAI-kompatible API-Key-Verbindung erschien samt Modellen, aber mit `auth_kind: unknown`. Vollständige API-Key-Konfigurationsgruppen und ihre sichere Klassifikation, ausgeschaltete Accounts, echte planabhängige OAuth-Entitlements, konkretes Reload-Verhalten und die Windows-Backup-ACLs sind nicht nachgewiesen.
+A separate copy of the installed core executable loaded and registered the DLL. Synthetic Codex OAuth fixtures appeared separately; the synthetic OpenAI-compatible API-key connection appeared with its models but with `auth_kind: unknown`. Not verified: complete API-key config groups and their classification, disabled accounts, real plan-dependent OAuth entitlements, and Windows backup ACLs.
 
-Ein optionales `auth_kind` in `HostAuthModels`, abgeleitet aus `auth.AuthKind()` desselben Auth-Snapshots, wurde in einem separaten Test-Core auf dem öffentlichen Referenzcommit implementiert und mit synthetischen Credentials erfolgreich getestet. Es wird ausschließlich nach dem Request-Opt-in `include_auth_kind: true` ausgegeben; Tests prüfen die unveränderte Antwort ohne Opt-in sowie Sammel- und Einzelabfragen. Der Referenz-Core verwendet `apikey` beziehungsweise `oauth`; das Plugin normalisiert `apikey` zu `api_key` und weist Widersprüche zu einer eindeutigen Listenantwort als Konflikt aus. Der [Test-Core-Patch](patches/cliproxyapi-auth-kind.patch) ist nicht in der produktiven Installation angewendet; ältere Hosts bleiben bei fehlender Typinformation auf `unknown`. Die Ausgabe ist die **Klassifikation des Core**, kein Beweis eines funktionsfähigen Zugangs: `AuthKind()` verwendet auch Metadaten-Heuristiken; ungewöhnliche oder widersprüchliche Einträge können daher falsch oder nicht klassifiziert werden. Die Kompatibilität mit beliebigen Fremdplugins wurde nicht vollständig getestet. Der installierte Core enthält laut Buildmetadaten zusätzliche lokale Änderungen, daher ist die Übertragbarkeit des Patches auf ihn nicht nachgewiesen. `model-meta-sync` wurde nicht eingebunden oder als Fremdcode übernommen; dessen bloße Anwesenheit belegt weder Aktivierung noch eine sichere Koordination.
+The optional `auth_kind` in `HostAuthModels` comes from `auth.AuthKind()` of the same auth snapshot. It was implemented and tested in a separate test core on the reference commit, with synthetic credentials.
+- It is returned only after the opt-in `include_auth_kind: true`.
+- The plugin normalizes `apikey` to `api_key` and reports a contradiction as a conflict.
+- The [test-core patch](patches/cliproxyapi-auth-kind.patch) is not applied to the production installation. Older hosts stay at `unknown`.
+- The value is the core's classification, not proof of working access.
 
-## Schreibweg und verbleibende Grenzen (Stand 27. November 2026)
+## Write path and remaining limits (27 November 2026)
 
-Frühere Apply-Blocker und wie sie aufgelöst sind:
-
-- **Writer-Koordination:**
-  - Die v8-Config-Routen schreiben per Compare-and-Swap. `WriteConfigFileCAS` prüft unter exklusiver Sperre erneut Identität und Bytes (`internal/config/config_file.go:63-83`). Mit `If-Match` kommt bei Abweichung 412, auch wenn ein fremder Writer wie Model Meta Sync dazwischen geschrieben hat.
-  - Die [Windows-Dateisperre](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/config/config_file_windows.go) ist nur beratend. Ein fremder Writer wird deshalb nicht blockiert, aber erkannt.
-  - Der öffentliche [Model Meta Sync v0.4.2](https://github.com/LIEGU0317/cpa-plugin-model-meta-sync/blob/v0.4.2/plugin/sync.go) schreibt direkt in die Datei und prüft selbst per SHA-256. In den Modi `always`/`overwrite`/`refresh` oder mit `overwrite_fields` würde er Korrekturen beim nächsten Start überschreiben. Der Inspector sperrt das Schreiben in diesem Fall und auch dann, wenn die Plugin-Liste nicht lesbar ist. Im Standardmodus `missing` füllt Meta Sync nur fehlende Felder.
-- **Backup:** Der GET liefert eine projizierte Sicht, kein bytegenaues Backup. Rückgängig gemacht wird deshalb semantisch: Undo setzt den alten Wert mit der Vorbedingung „aktueller Wert == geschriebener Wert“ und schreibt wieder mit `If-Match`. Im Test-Core war der Abschnitt danach gleich dem Original.
-- **Semantischer Diff:** `internal/configpatch` entfernt die gewählten Felder aus Original und Kandidat und verlangt anschließend Gleichheit. Jede andere Änderung (Keys, andere Modelle oder Gruppen, unbekannte Felder) wird abgelehnt.
-- **Reload:** Der Reload läuft asynchron und ohne Rückmeldung (`handler.go:304-320`).
-  - Die OpenAI-Liste `/v1/models` filtert `context_length` heraus. Im Gemini-Format von `/v1beta/models` erscheint der Wert als `inputTokenLimit`, sofern das Modell kein eigenes `InputTokenLimit` hat.
-  - Der Test-Core belegt damit die Laufzeitwirkung für API-Key- und OAuth-Overrides. Die Seite selbst prüft nur gespeicherte Werte, weil sie keinen Client-API-Key hat.
-- **Normalisierung:** Jeder v8-Schreibvorgang kodiert die Datei neu: Anker aufgelöst, Legacy-Layout migriert, unbekannte Abschnitte auskommentiert (`config_v8.go:597-668`). Kommentare in der ersetzten Liste gehen verloren, im Test-Core belegt. Die Vorschau weist darauf hin.
-- **Testclient-Hinweis:** Ein abgelehnter PUT mit ungelesenem Body endet unter Windows in einem TCP-Reset. Das Testskript prüft 412 deshalb mit leerem Body.
+- **Writer coordination:**
+  - v8 config routes write with compare-and-swap. `WriteConfigFileCAS` re-checks identity and bytes under an exclusive lock (`internal/config/config_file.go:63-83`). With `If-Match`, a mismatch returns 412, even if another writer such as Model Meta Sync wrote in between.
+  - The [Windows file lock](https://github.com/router-for-me/CLIProxyAPI/blob/38fe929502f19f7cce03c69c19aacddf30f1ef5e/internal/config/config_file_windows.go) is advisory only, so another writer is detected, not blocked.
+  - [Model Meta Sync v0.4.2](https://github.com/LIEGU0317/cpa-plugin-model-meta-sync/blob/v0.4.2/plugin/sync.go) writes directly to the file. In the modes `always`/`overwrite`/`refresh` or with `overwrite_fields`, it would overwrite corrections at the next start.
+  - The inspector blocks writing in that case and whenever the plugin list cannot be read. In its default mode `missing`, Meta Sync fills only missing fields.
+- **Backup:** `GET` returns a projected view, not a byte-exact backup. Undo is therefore semantic: it restores the old value with the precondition "current value == written value" and writes with `If-Match` again. On the test core the section was equal to the original afterwards.
+- **Semantic diff:** `internal/configpatch` removes the chosen fields from original and candidate and requires equality. Any other change (keys, other models or groups, unknown fields) is rejected.
+- **Reload** is asynchronous and gives no feedback (`handler.go:304-320`).
+  - `/v1/models` filters out `context_length`. In the Gemini format of `/v1beta/models`, the value appears as `inputTokenLimit` unless the model has its own `InputTokenLimit`.
+  - On the test core this verifies the runtime effect for API-key and OAuth overrides. The page itself verifies stored values only, because it has no client API key.
+- **Normalization:** every v8 write re-encodes the file. Anchors are expanded, a legacy layout is migrated, and unknown sections are commented out (`config_v8.go:597-668`). Comments in the replaced list are lost, as verified on the test core. The preview says so.
+- **Test client note:** a rejected PUT with an unread body ends in a TCP reset on Windows. The test script checks 412 with an empty body.

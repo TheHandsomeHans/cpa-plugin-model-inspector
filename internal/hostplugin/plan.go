@@ -33,8 +33,12 @@ type planTarget struct {
 	ModelID     string                 `json:"model_id"`
 	Path        string                 `json:"path,omitempty"`
 	Error       string                 `json:"error,omitempty"`
+	Upstream    string                 `json:"upstream,omitempty"` // openai: configured name behind an alias
+	Alias       string                 `json:"alias,omitempty"`    // openai: configured alias
+	MatchID     string                 `json:"match_id"`           // ID that was matched against models.dev
 	MatchStatus matching.Status        `json:"match_status"`
 	Reference   *matching.Ref          `json:"reference,omitempty"`
+	Values      *referenceResult       `json:"reference_values,omitempty"`
 	OutputLimit any                    `json:"output_limit,omitempty"` // read-only: no core field exists
 	Proposals   []configpatch.Proposal `json:"proposals"`
 }
@@ -121,12 +125,21 @@ func (p *Plugin) propose(kind configpatch.Kind, section any, targets []configpat
 			continue
 		}
 		e.Path = loc.Path
-		m := matching.Match(doc, t.Provider, t.ModelID, p.matchOptions)
+		e.Upstream, e.Alias = configpatch.ModelNames(section, loc)
+		// An alias hides the vendor ID; match the upstream name instead.
+		e.MatchID = t.ModelID
+		if t.MatchID != "" {
+			e.MatchID = t.MatchID
+		} else if e.Alias != "" && e.Upstream != "" {
+			e.MatchID = e.Upstream
+		}
+		m := matching.Match(doc, t.Provider, e.MatchID, p.matchOptions)
 		e.MatchStatus = m.Status
 		ref := configpatch.Reference{}
 		if m.Status == matching.Exact {
 			e.Reference = m.Match
 			if r, err := lookupReference(doc, m.Match.ProviderID, m.Match.ModelID); err == nil {
+				e.Values = &r
 				ref = toPatchReference(r)
 				if r.OutputLimit.Present {
 					e.OutputLimit = r.OutputLimit.Value

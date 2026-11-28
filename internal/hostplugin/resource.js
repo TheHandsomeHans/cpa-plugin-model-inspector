@@ -2,14 +2,18 @@
   'use strict';
   const $ = id => document.getElementById(id);
   const status = $('status'), results = $('results'), summary = $('summary');
-  const search = $('search'), provider = $('provider'), kind = $('kind'), state = $('state'), match = $('match'), view = $('view');
+  const search = $('search'), provider = $('provider'), kind = $('kind'), state = $('state'), match = $('match');
   const refresh = $('refresh'), more = $('more');
   const catalogStatus = $('catalog-status'), catalogRefresh = $('catalog-refresh');
+  const modelSelect = $('model-select'), prevButton = $('prev'), nextButton = $('next');
+  const resultCount = $('result-count'), modelInfo = $('model-info'), strip = $('strip');
   let credentials = [], limit = 100, loaded = false;
   // Match results keyed by provider + NUL + model ID; null until /matches loaded.
   let matches = null, catalog = null;
+  // Filtered provider-model pairs shown in the picker, and the selected key.
+  let pairs = [], selected = '';
   const MATCH_LABELS = {exact: 'models.dev match', ambiguous: 'ambiguous', candidate: 'suggestion only', not_found: 'no models.dev entry', pending: 'not yet matched'};
-  const RULE_LABELS = {exact_first_party: 'exact ID at the only first-party provider listing it', provider_hint: 'exact ID; first-party provider chosen by the CPA provider', strip_prefix: 'ID after removing the prefix', strip_suffix: 'ID after removing a suffix', non_first_party: 'exact ID at a third-party host only'};
+  const RULE_LABELS = {exact_first_party: 'exact ID at the only first-party provider listing it', provider_hint: 'exact ID; first-party provider chosen by the CPA provider', exact_case_insensitive: 'same ID up to letter case at the only first-party provider listing it', strip_prefix: 'ID after removing the prefix', strip_suffix: 'ID after removing a suffix', non_first_party: 'exact ID at a third-party host only'};
 
   function element(tag, text, className) {
     const node = document.createElement(tag);
@@ -36,8 +40,8 @@
       };
     });
   }
-  // Hosts do not hand the key to embedded plugin pages (the web UI stores it
-  // obfuscated); a key typed here lives only in this variable, never in storage.
+  // The host stores the key for same-origin pages; a key typed here lives only
+  // in this variable, never in storage.
   let enteredKey = '';
   function managementKey() {
     try {
@@ -55,9 +59,10 @@
     key = undefined;
     return response;
   }
+  function header(response, name) { return response.headers && typeof response.headers.get === 'function' ? response.headers.get(name) : null; }
   function matchKey(providerID, model) { return providerID + '\u0000' + model; }
-  function matchStatus(c, model) {
-    const entry = matches && matches.get(matchKey(c.provider, model));
+  function matchStatus(providerID, model) {
+    const entry = matches && matches.get(matchKey(providerID, model));
     return entry ? entry.match.status : 'pending';
   }
   function populateProviders() {
@@ -74,7 +79,6 @@
     if (!loaded) return;
     const stats = [
       ['Distinct named providers', new Set(credentials.map(c => c.provider).filter(p => p !== 'unknown')).size],
-      ['Credentials with unknown provider', credentials.filter(c => c.provider === 'unknown').length],
       ['Credentials', credentials.length],
       ['OAuth / API key / unknown', ['oauth', 'api_key', 'unknown'].map(k => credentials.filter(c => c.kind === k).length).join(' / ')],
       ['Distinct reported models', new Set(credentials.flatMap(c => c.models)).size],
@@ -90,99 +94,61 @@
       box.appendChild(element('strong', String(value))); box.appendChild(element('span', name)); summary.appendChild(box);
     });
   }
-  function matchesCredential(c) {
-    return (!provider.value || c.provider === provider.value) && (!kind.value || c.kind === kind.value) && (!state.value || c.state === state.value);
-  }
   function credentialText(c) { return c.provider + ' · ' + labelKind(c.kind) + (c.kindConflict ? ' (conflicting host auth types)' : '') + ' · ID ' + c.id + ' · ' + labelState(c.state); }
   function contains(text, query) { return text.toLocaleLowerCase().includes(query); }
-  function optionalValue(value) {
-    return value && value.Present === true ? JSON.stringify(value.Value) : 'unknown (not present in reference)';
-  }
-  function referenceFields(result) {
-    const list = element('ul');
-    [['Context limit', 'context_limit'], ['Input limit', 'input_limit'], ['Output limit', 'output_limit'],
-      ['Attachment', 'attachment'], ['Reasoning', 'reasoning'], ['Tool calls', 'tool_call'],
-      ['Structured output', 'structured_output'], ['Temperature', 'temperature'],
-      ['Input modalities', 'input_modalities'], ['Output modalities', 'output_modalities'],
-      ['Reasoning options', 'reasoning_options']].forEach(([label, field]) => {
-      const value = result[field];
-      let display = optionalValue(value);
-      if (field === 'reasoning_options' && value && value.Present === true && Array.isArray(value.Value)) {
-        display = value.Value.map(option => 'type ' + JSON.stringify(option.Kind) + ', values ' + optionalValue(option.Values) + ', min ' + optionalValue(option.Min) + ', max ' + optionalValue(option.Max)).join(' | ') || '[]';
-      }
-      list.appendChild(element('li', label + ' — models.dev reference: ' + display + '; local, default, provider, manufacturer and account values: unknown.'));
-    });
-    return list;
-  }
-  function sourceText(source) {
-    return 'Source: ' + source.Origin + ' · retrieved: ' + source.RetrievedAt + ' · SHA-256: ' + source.SHA256;
-  }
-  // Renders the models.dev association of one provider-model pair.
-  function matchDetail(c, model) {
-    const box = element('div', undefined, 'match');
-    const entry = matches && matches.get(matchKey(c.provider, model));
-    if (!entry) { box.appendChild(element('p', 'Provider ' + c.provider + ': not yet matched against models.dev.')); return box; }
-    const m = entry.match;
-    if (m.status === 'exact' && m.match) {
-      box.appendChild(element('p', 'Provider ' + c.provider + ': models.dev match ' + m.match.provider_id + ' / ' + m.match.model_id + ' (' + (RULE_LABELS[m.match.rule] || m.match.rule) + ').'));
-      if (entry.reference && entry.reference.source) {
-        box.appendChild(element('p', sourceText(entry.reference.source)));
-        box.appendChild(referenceFields(entry.reference));
-      } else box.appendChild(element('p', 'Reference values could not be displayed.'));
-      reviewControls(c, model, box);
-    } else if (m.status === 'ambiguous' || m.status === 'candidate') {
-      box.appendChild(element('p', 'Provider ' + c.provider + ': ' + (m.status === 'ambiguous' ? 'several first-party entries list this exact ID; none was selected.' : 'no exact first-party entry; suggestions only, not applied.')));
-      const list = element('ul');
-      (Array.isArray(m.candidates) ? m.candidates : []).forEach(r => list.appendChild(element('li', r.provider_id + ' / ' + r.model_id + ' — ' + (RULE_LABELS[r.rule] || r.rule))));
-      box.appendChild(list);
-    } else box.appendChild(element('p', 'Provider ' + c.provider + ': no models.dev entry found for this exact ID.'));
-    return box;
-  }
-  function render() {
+  function renderCredentials() {
     clear(results);
-    if (!loaded) { $('result-count').textContent = ''; more.hidden = true; return; }
+    if (!loaded) { more.hidden = true; return; }
     const query = search.value.trim().toLocaleLowerCase();
-    const filtered = credentials.filter(matchesCredential);
-    let rows;
-    if (view.value === 'credentials') {
-      lastModelRows = [];
-      rows = filtered.filter(c => !query || contains(credentialText(c), query) || c.models.some(m => contains(m, query)))
-        .sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
-      rows.slice(0, limit).forEach(c => {
-        const detail = element('details', undefined, 'item');
-        detail.appendChild(element('summary', credentialText(c)));
-        const list = element('ul');
-        c.models.slice().sort().forEach(m => list.appendChild(element('li', m)));
-        if (c.models.length) detail.appendChild(list);
-        else detail.appendChild(element('p', c.state === 'known' ? 'No models reported in this known list.' : 'No models reported; the list is not known to be complete.'));
-        results.appendChild(detail);
-      });
-    } else {
-      const models = new Map();
-      filtered.forEach(c => c.models.forEach(m => {
-        if (query && !contains(m, query) && !contains(credentialText(c), query)) return;
-        if (match.value && matchStatus(c, m) !== match.value) return;
-        if (!models.has(m)) models.set(m, []);
-        models.get(m).push(c);
-      }));
-      rows = [...models.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-      lastModelRows = rows;
-      rows.slice(0, limit).forEach(([model, variants]) => {
-        const detail = element('details', undefined, 'item');
-        const head = element('summary', model + ' · ' + variants.length + ' credential variant(s)');
-        const statuses = [...new Set(variants.map(c => matchStatus(c, model)))];
-        statuses.forEach(s => head.appendChild(element('span', MATCH_LABELS[s] || s, 'badge ' + s)));
-        detail.appendChild(head);
-        const list = element('ul');
-        variants.forEach(c => list.appendChild(element('li', credentialText(c))));
-        detail.appendChild(list);
-        [...new Set(variants.map(c => c.provider))].forEach(p => detail.appendChild(matchDetail(variants.find(c => c.provider === p), model)));
-        results.appendChild(detail);
-      });
-    }
-    $('result-count').textContent = rows.length ? 'Showing ' + Math.min(limit, rows.length) + ' of ' + rows.length + ' ' + (view.value === 'models' ? 'models' : 'credentials') + '.' : 'No matching results.';
+    const rows = credentials.filter(c => (!provider.value || c.provider === provider.value) && (!kind.value || c.kind === kind.value) && (!state.value || c.state === state.value))
+      .filter(c => !query || contains(credentialText(c), query) || c.models.some(m => contains(m, query)))
+      .sort((a, b) => a.provider.localeCompare(b.provider) || a.id.localeCompare(b.id));
+    rows.slice(0, limit).forEach(c => {
+      const detail = element('details', undefined, 'item');
+      detail.appendChild(element('summary', credentialText(c)));
+      const list = element('ul');
+      c.models.slice().sort().forEach(m => list.appendChild(element('li', m)));
+      if (c.models.length) detail.appendChild(list);
+      else detail.appendChild(element('p', c.state === 'known' ? 'No models reported in this known list.' : 'No models reported; the list is not known to be complete.'));
+      results.appendChild(detail);
+    });
     more.hidden = rows.length <= limit;
   }
+  // One entry per provider-model pair: config kind, core channel and vendor
+  // match all depend on the provider.
+  function buildPairs() {
+    const query = search.value.trim().toLocaleLowerCase();
+    const map = new Map();
+    credentials.forEach(c => {
+      if ((provider.value && c.provider !== provider.value) || (state.value && c.state !== state.value)) return;
+      c.models.forEach(m => {
+        const key = matchKey(c.provider, m);
+        if (!map.has(key)) map.set(key, {key, provider: c.provider, model: m, creds: []});
+        map.get(key).creds.push(c);
+      });
+    });
+    return [...map.values()]
+      .filter(p => !kind.value || p.creds.some(c => c.kind === kind.value))
+      .filter(p => !query || contains(p.model, query) || contains(p.provider, query))
+      .filter(p => !match.value || matchStatus(p.provider, p.model) === match.value)
+      .sort((a, b) => a.model.localeCompare(b.model) || a.provider.localeCompare(b.provider));
+  }
+  function renderPicker(force) {
+    pairs = loaded ? buildPairs() : [];
+    clear(modelSelect);
+    pairs.forEach(p => {
+      const option = element('option', p.model + ' · ' + p.provider + ' · ' + MATCH_LABELS[matchStatus(p.provider, p.model)]);
+      option.value = p.key; modelSelect.appendChild(option);
+    });
+    const previous = selected;
+    selected = pairs.some(p => p.key === previous) ? previous : pairs.length ? pairs[0].key : '';
+    modelSelect.value = selected;
+    const index = pairs.findIndex(p => p.key === selected);
+    resultCount.textContent = !loaded ? '' : pairs.length ? 'Model ' + (index + 1) + ' of ' + pairs.length + '.' : 'No model matches the filters.';
+    prevButton.disabled = index <= 0; nextButton.disabled = index < 0 || index >= pairs.length - 1;
+    if (force || selected !== previous) showModel();
+  }
+  function render(force) { renderPicker(force); renderCredentials(); }
   function renderCatalogStatus(extra) {
     let text = 'models.dev catalog: not loaded.';
     if (catalog && catalog.source) {
@@ -193,7 +159,8 @@
   async function load() {
     refresh.disabled = true;
     status.textContent = 'Loading inventory…';
-    credentials = []; loaded = false; matches = null; renderSummary(); render();
+    credentials = []; loaded = false; matches = null; aliasCache = null; coreCache.clear(); selected = '';
+    renderSummary(); render(true);
     try {
       if (typeof managementKey() !== 'string' || !managementKey().trim()) {
         status.textContent = 'Management authentication is unavailable. Enter the management key at the top of the page.';
@@ -209,7 +176,7 @@
       keyBox.hidden = true;
       if (!response.ok) throw new Error('inventory unavailable');
       credentials = normalise(await response.json()); loaded = true; limit = 100;
-      populateProviders(); renderSummary(); render();
+      populateProviders(); renderSummary(); render(true);
       status.textContent = 'Inventory refreshed at ' + new Date().toLocaleTimeString() + '. Completeness and access capabilities are unknown.';
     } catch (_) {
       status.textContent = 'Inventory could not be loaded. Check the host connection and try again.';
@@ -232,7 +199,7 @@
       });
       matches = next; catalog = data.catalog;
       renderCatalogStatus([note, catalog.state === 'missing' ? 'Use Reload models.dev catalog to try again.' : ''].filter(Boolean).join(' '));
-      renderSummary(); render();
+      renderSummary(); render(true);
     } catch (_) {
       if (generation === catalogGeneration) renderCatalogStatus('Match results could not be loaded.');
     } finally {
@@ -277,18 +244,24 @@
     }
     step();
   }
-  // ---- Config corrections: read with ETag, plan in the plugin, write with If-Match ----
+
+  // ---- Config sections: read with ETag, plan in the plugin, write with If-Match ----
   const SECTION_PATHS = {'openai-compatibility': 'api-keys/openai-compatibility', 'oauth-settings': 'oauth/settings'};
   const FIELD_LABELS = {'max-context-length': 'Context length', 'display-name': 'Display name', 'input-modalities': 'Input modalities', 'output-modalities': 'Output modalities', 'thinking.levels': 'Thinking levels'};
+  // Same allowlists as internal/configpatch: only values with a core meaning.
+  const MODALITIES = ['text', 'image', 'audio', 'video', 'pdf'];
+  const LEVELS = ['none', 'auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const pendingList = $('pending'), pendingStatus = $('pending-status'), previewResult = $('preview-result');
   const applyButton = $('apply'), applyStatus = $('apply-status'), historyList = $('history');
   const pending = new Map(), history = [];
   let previewed = null;
-  function kindFor(c) { return c.provider.indexOf('openai-compatible-') === 0 ? 'openai-compatibility' : c.kind === 'oauth' ? 'oauth-settings' : ''; }
-  function show(value) { return value === null || value === undefined ? 'not set' : JSON.stringify(value); }
+  function kindFor(pair) {
+    if (pair.provider.indexOf('openai-compatible-') === 0) return 'openai-compatibility';
+    return pair.creds.some(c => c.kind === 'oauth') ? 'oauth-settings' : '';
+  }
+  function show(value) { return value === null || value === undefined ? 'not set' : Array.isArray(value) ? value.join(', ') || '[]' : String(value); }
   function fieldLabel(field) { return FIELD_LABELS[field] || field; }
   function changeKey(kind, target, field) { return [kind, target.provider, target.model_id, field].join('\u0000'); }
-  function header(response, name) { return response.headers && typeof response.headers.get === 'function' ? response.headers.get(name) : null; }
   // Sections are kept as raw text: parsing them could round large integers
   // in unrelated fields, which would then be written back.
   async function readSection(kind) {
@@ -333,14 +306,17 @@
     pending.forEach((item, key) => {
       const li = element('li', item.label + ' ');
       const remove = element('button', 'Remove'); remove.type = 'button';
-      remove.addEventListener('click', () => { pending.delete(key); invalidatePreview(); renderPending(); });
+      remove.addEventListener('click', () => { pending.delete(key); invalidatePreview(); renderPending(); renderStrip(); });
       li.appendChild(remove); pendingList.appendChild(li);
     });
-    pendingStatus.textContent = pending.size ? pending.size + ' pending change(s). Preview them before applying.' : 'No pending changes.';
+    pendingStatus.textContent = pending.size ? pending.size + ' pending change(s). Review them before applying.' : 'No pending changes.';
   }
   function queue(kind, change, label) {
     pending.set(changeKey(kind, change.target, change.field), {kind, change, label});
     invalidatePreview(); renderPending();
+  }
+  function unqueue(kind, target, field) {
+    if (pending.delete(changeKey(kind, target, field))) { invalidatePreview(); renderPending(); }
   }
   function changeLabel(target, field, change) {
     return target.provider + ' / ' + target.model_id + ': ' + fieldLabel(field) + ' → ' + (change.delete ? 'remove' : show(change.value));
@@ -350,80 +326,272 @@
     if (p.current_present) change.expect = p.current; else change.expect_absent = true;
     return change;
   }
-  function reviewControls(c, model, box) {
-    const kind = kindFor(c);
-    if (!kind) { box.appendChild(element('p', 'Config corrections are available for OpenAI-compatible providers and OAuth channels only.')); return; }
-    const button = element('button', 'Review config values'); button.type = 'button';
-    const area = element('div');
-    button.addEventListener('click', () => reviewModel(kind, {provider: c.provider, model_id: model}, area, button));
-    box.appendChild(button); box.appendChild(area);
+  // Compares like configpatch.Equal: numbers by value, lists as case-insensitive sets.
+  function sameValue(field, a, b) {
+    if (a === null || a === undefined || b === null || b === undefined) return false;
+    if (Array.isArray(a) || Array.isArray(b)) {
+      const norm = v => Array.isArray(v) ? [...new Set(v.map(x => String(x).trim().toLowerCase()))].sort().join('\u0000') : null;
+      return norm(a) !== null && norm(a) === norm(b);
+    }
+    if (field === 'max-context-length') return Number(a) === Number(b);
+    return a === b;
   }
-  async function reviewModel(kind, target, area, button) {
-    button.disabled = true; clear(area); area.appendChild(element('p', 'Reading config…'));
+
+  // ---- Selected model: aliases, core catalog, proposals ----
+  let aliasCache = null; // Promise of the oauth.model-alias map
+  const coreCache = new Map(); // channel -> Promise of model list or null
+  const CORE_CHANNELS = {'gemini-cli': 'gemini'};
+  function loadAliases() {
+    if (!aliasCache) {
+      aliasCache = managementFetch('/v8/management/config/oauth/model-alias', {method: 'GET'})
+        .then(r => r.status === 404 ? {} : r.ok ? r.json() : null).catch(() => null);
+    }
+    return aliasCache;
+  }
+  function coreModels(channel) {
+    if (!coreCache.has(channel)) {
+      coreCache.set(channel, managementFetch('/v8/management/routing/model-definitions/' + encodeURIComponent(channel), {method: 'GET'})
+        .then(r => r.ok ? r.json() : null).then(d => d && Array.isArray(d.models) ? d.models : null).catch(() => null));
+    }
+    return coreCache.get(channel);
+  }
+  // Global aliases live in oauth.model-alias.<channel>; the registry does not
+  // expose them, so they are reconstructed from the config.
+  function globalAlias(aliases, channel, model) {
+    if (!aliases || typeof aliases !== 'object') return null;
+    const key = Object.keys(aliases).find(k => k.toLowerCase() === channel);
+    const list = key && Array.isArray(aliases[key]) ? aliases[key].filter(e => e && e.alias === model && typeof e.name === 'string') : [];
+    if (!list.length) return null;
+    return {channel, names: [...new Set(list.map(e => e.name))], fork: list.some(e => e.fork === true)};
+  }
+  let view = null, modelGeneration = 0;
+  async function showModel() {
+    const generation = ++modelGeneration;
+    view = null; clear(modelInfo); clear(strip);
+    const pair = pairs.find(p => p.key === selected);
+    if (!pair) return;
+    const sectionKind = kindFor(pair);
+    const target = {provider: pair.provider, model_id: pair.model};
+    const entry = matches ? matches.get(pair.key) : null;
+    const v = {pair, kind: sectionKind, target, entry, alias: null, aliasError: false, core: undefined, coreChannel: '', planned: null, planError: '', loading: true};
+    view = v; renderStrip();
     try {
-      const section = await readSection(kind);
-      const data = await plan(kind, section.text, 'propose', [target]);
-      const t = data && Array.isArray(data.targets) ? data.targets[0] : null;
-      if (!t || !Array.isArray(t.proposals)) throw new Error('invalid proposals');
-      clear(area);
-      if (t.error) { area.appendChild(element('p', 'Not correctable: ' + t.error)); return; }
-      area.appendChild(element('p', 'Config entry: ' + t.path));
-      const choices = [];
-      t.proposals.forEach(p => {
-        const label = fieldLabel(p.field);
-        if (p.status === 'missing' || p.status === 'differs') {
-          const row = element('label'); const box = element('input'); box.type = 'checkbox'; box.checked = p.status === 'missing';
-          row.appendChild(box);
-          row.appendChild(element('span', label + ': ' + show(p.current_present ? p.current : null) + ' → ' + show(p.proposed) + (p.status === 'differs' ? ' (configured value differs; tick to overwrite)' : ' (missing)')));
-          area.appendChild(row); choices.push([box, p]);
-        } else if (p.status === 'equal') area.appendChild(element('p', label + ': already ' + show(p.current) + '.'));
-        else area.appendChild(element('p', label + ': no proposal — ' + (p.reason || 'unavailable') + '.'));
-      });
-      area.appendChild(element('p', 'Output limit: ' + (t.output_limit !== undefined ? show(t.output_limit) + ' per models.dev; ' : '') + 'read-only, the core config has no output-limit field.'));
-      if (choices.length) {
-        const add = element('button', 'Queue selected'); add.type = 'button';
-        add.addEventListener('click', () => {
-          let n = 0;
-          choices.forEach(([box, p]) => { if (box.checked) { const change = proposalChange(target, p); queue(kind, change, changeLabel(target, p.field, change)); n++; } });
-          applyStatus.textContent = n + ' change(s) queued.';
-        });
-        area.appendChild(add);
+      if (pair.creds.some(c => c.kind === 'oauth') && !sectionKind.startsWith('openai')) {
+        const aliases = await loadAliases();
+        if (aliases === null) v.aliasError = true;
+        v.alias = globalAlias(aliases, pair.provider.toLowerCase(), pair.model);
       }
-    } catch (_) {
-      clear(area); area.appendChild(element('p', 'Config values could not be read. Check authentication and try again.'));
-    } finally { button.disabled = false; }
+      const upstream = v.alias && v.alias.names.length === 1 ? v.alias.names[0] : '';
+      if (sectionKind) {
+        try {
+          const section = await readSection(sectionKind);
+          const t = upstream ? Object.assign({}, target, {match_id: upstream}) : target;
+          const data = await plan(sectionKind, section.text, 'propose', [t]);
+          v.planned = data && Array.isArray(data.targets) ? data.targets[0] : null;
+          if (!v.planned || !Array.isArray(v.planned.proposals)) throw new Error('invalid proposals');
+        } catch (_) { v.planned = null; v.planError = 'The config values could not be read. Check authentication and try again.'; }
+      }
+      const coreID = upstream || (v.planned && v.planned.alias && v.planned.upstream) || pair.model;
+      if (!sectionKind.startsWith('openai')) {
+        v.coreChannel = CORE_CHANNELS[pair.provider.toLowerCase()] || pair.provider.toLowerCase();
+        const list = await coreModels(v.coreChannel);
+        v.core = list ? list.find(m => m && m.id === coreID) || null : undefined;
+      }
+    } finally {
+      v.loading = false;
+      if (generation === modelGeneration) renderStrip();
+    }
   }
-  let lastModelRows = [];
+  function optional(o) { return o && o.Present === true ? o.Value : undefined; }
+  function vendorValues(v) {
+    if (v.planned && v.planned.reference_values) return v.planned.reference_values;
+    return v.entry && v.entry.match && v.entry.match.status === 'exact' && v.entry.reference ? v.entry.reference : null;
+  }
+  function effortLevels(ref) {
+    const options = optional(ref.reasoning_options);
+    if (Array.isArray(options) && options.length === 1 && options[0].Kind === 'effort') return optional(options[0].Values);
+    return undefined;
+  }
+  const ROWS = [
+    {field: 'max-context-length', vendor: r => optional(r.context_limit), core: m => m.context_length || m.inputTokenLimit},
+    {field: 'output-limit', label: 'Output limit', readOnly: 'The core config has no output-limit field.', vendor: r => optional(r.output_limit), core: m => m.max_completion_tokens || m.outputTokenLimit},
+    {field: 'display-name', vendor: r => optional(r.name), core: m => m.display_name},
+    {field: 'input-modalities', vendor: r => optional(r.input_modalities), core: m => m.supportedInputModalities},
+    {field: 'output-modalities', vendor: r => optional(r.output_modalities), core: m => m.supportedOutputModalities},
+    {field: 'thinking.levels', vendor: r => effortLevels(r), core: m => m.thinking && m.thinking.levels},
+    {field: 'reasoning', label: 'Reasoning', readOnly: 'Information only.', vendor: r => optional(r.reasoning), core: m => m.thinking ? true : undefined},
+    {field: 'tool-call', label: 'Tool calls', readOnly: 'Information only.', vendor: r => optional(r.tool_call), core: () => undefined}
+  ];
+  function cell(value) { return value === undefined || value === null || value === '' ? '—' : show(value); }
+  function card(title, subtitle) {
+    const box = element('div', undefined, 'card');
+    box.appendChild(element('h3', title));
+    box.appendChild(element('p', subtitle, 'hint'));
+    return box;
+  }
+  function row(box, label) {
+    const r = element('div', undefined, 'row');
+    r.appendChild(element('span', label, 'label'));
+    box.appendChild(r);
+    return r;
+  }
+  function renderInfo(v) {
+    clear(modelInfo);
+    const p = v.pair;
+    const head = element('p', p.model + ' · ' + p.provider + ' · ' + p.creds.length + ' credential(s)', 'title');
+    const status = matchStatus(p.provider, p.model);
+    head.appendChild(element('span', MATCH_LABELS[status] || status, 'badge ' + status));
+    modelInfo.appendChild(head);
+    let aliasText = 'native model ID';
+    if (v.alias) aliasText = 'global alias oauth.model-alias/' + v.alias.channel + ': ' + v.alias.names.join(' | ') + ' → ' + p.model + (v.alias.fork ? ' (fork: original also listed)' : '') + (v.alias.names.length > 1 ? ' (round-robin pool; vendor values not matched)' : '');
+    else if (v.planned && v.planned.alias) aliasText = 'provider alias: ' + v.planned.upstream + ' → ' + v.planned.alias;
+    else if (v.aliasError) aliasText = 'alias status unknown (oauth.model-alias could not be read)';
+    modelInfo.appendChild(element('span', aliasText, 'badge alias'));
+    const m = v.planned ? null : v.entry && v.entry.match;
+    const ref = v.planned && v.planned.reference ? v.planned.reference : m && m.match;
+    if (ref) modelInfo.appendChild(element('p', 'models.dev: ' + ref.provider_id + ' / ' + ref.model_id + ' (' + (RULE_LABELS[ref.rule] || ref.rule) + ').', 'hint'));
+    const candidates = (v.entry && v.entry.match && Array.isArray(v.entry.match.candidates)) ? v.entry.match.candidates : [];
+    if (!ref && candidates.length) modelInfo.appendChild(element('p', 'Suggestions only, not used: ' + candidates.map(r => r.provider_id + ' / ' + r.model_id + ' (' + (RULE_LABELS[r.rule] || r.rule) + ')').join('; '), 'hint'));
+    if (v.planned && v.planned.path) modelInfo.appendChild(element('p', 'Config entry: ' + v.planned.path, 'hint'));
+  }
+  function renderStrip() {
+    const v = view;
+    if (!v) return;
+    renderInfo(v);
+    clear(strip);
+    const proposals = {};
+    if (v.planned && !v.planned.error) v.planned.proposals.forEach(p => { proposals[p.field] = p; });
+    const ref = vendorValues(v);
+    let note = '';
+    if (v.loading) note = 'Loading config…';
+    else if (!v.kind) note = 'Not editable: config values are supported for OpenAI-compatible providers and OAuth channels.';
+    else if (v.planError) note = v.planError;
+    else if (v.planned && v.planned.error) note = 'Not editable: ' + v.planned.error;
+    const current = card('Current', note || 'Config value; edits are queued automatically.');
+    const vendor = card('Vendor', ref && ref.source ? 'models.dev ' + ref.provider_id + ' / ' + ref.model_id + ' · retrieved ' + ref.source.RetrievedAt : 'No exact models.dev match.');
+    const coreTitle = v.kind.startsWith('openai') ? 'OpenAI-compatible providers have no core catalog entry.' : v.loading ? 'Loading…' : v.core ? 'Core model definition for channel ' + v.coreChannel + '.' : v.core === null ? 'Not in the core catalog for channel ' + v.coreChannel + '.' : 'Core catalog unavailable.';
+    const core = card('Core catalog', coreTitle);
+    ROWS.forEach(spec => {
+      const label = spec.label || fieldLabel(spec.field);
+      const coreValue = v.core ? spec.core(v.core) : undefined;
+      row(vendor, label).appendChild(element('span', ref ? cell(spec.vendor(ref)) : '—', 'value'));
+      row(core, label).appendChild(element('span', cell(coreValue), 'value'));
+      currentRow(row(current, label), spec, proposals[spec.field], coreValue, v);
+    });
+    [current, vendor, core].forEach(c => strip.appendChild(c));
+  }
+  function currentRow(r, spec, p, coreValue, v) {
+    if (!p) {
+      r.appendChild(element('span', spec.readOnly && spec.field !== 'output-limit' ? '' : '—', 'value'));
+      if (spec.readOnly) r.appendChild(element('span', spec.readOnly, 'hint'));
+      return;
+    }
+    const item = pending.get(changeKey(v.kind, v.target, p.field));
+    const shown = element('span', undefined, 'value');
+    if (item) {
+      shown.appendChild(element('del', p.current_present ? show(p.current) : 'not set', 'old'));
+      shown.appendChild(element('span', ' → ' + (item.change.delete ? 'remove' : show(item.change.value)), 'new'));
+    } else {
+      shown.textContent = p.current_present ? show(p.current) : 'not set' + (coreValue !== undefined && coreValue !== null ? ' (core default: ' + show(coreValue) + ')' : '');
+    }
+    r.appendChild(shown);
+    r.appendChild(editor(p, item, v));
+    const actions = element('span', undefined, 'actions');
+    if (item) {
+      const revert = element('button', '↺ Revert'); revert.type = 'button';
+      revert.addEventListener('click', () => { unqueue(v.kind, v.target, p.field); renderStrip(); });
+      actions.appendChild(revert);
+    }
+    if (p.proposed !== undefined && p.proposed !== null && p.status !== 'equal') {
+      const take = element('button', 'Use vendor value'); take.type = 'button';
+      take.addEventListener('click', () => { edit(v, p, p.proposed); });
+      actions.appendChild(take);
+    }
+    if (actions.firstChild) r.appendChild(actions);
+  }
+  function editor(p, item, v) {
+    const value = item ? (item.change.delete ? null : item.change.value) : p.current_present ? p.current : null;
+    const label = fieldLabel(p.field);
+    if (p.field === 'max-context-length' || p.field === 'display-name') {
+      const input = element('input');
+      input.type = p.field === 'max-context-length' ? 'number' : 'text';
+      if (p.field === 'max-context-length') { input.min = '1'; input.step = '1'; }
+      input.value = value === null || value === undefined ? '' : String(value);
+      input.setAttribute('aria-label', 'New ' + label);
+      input.addEventListener('change', () => {
+        const raw = input.value.trim();
+        if (p.field === 'display-name') return edit(v, p, raw || null);
+        if (!raw) return edit(v, p, null);
+        const n = Number(raw);
+        if (!Number.isInteger(n) || n <= 0 || n > 100000000) { applyStatus.textContent = label + ' must be a whole number between 1 and 100000000.'; return; }
+        edit(v, p, n);
+      });
+      return input;
+    }
+    const allowed = p.field === 'thinking.levels' ? LEVELS : MODALITIES;
+    const chosen = new Set((Array.isArray(value) ? value : []).map(x => String(x).toLowerCase()));
+    const group = element('span', undefined, 'choices');
+    const boxes = [];
+    allowed.forEach(name => {
+      const l = element('label', undefined, 'check');
+      const box = element('input'); box.type = 'checkbox'; box.checked = chosen.has(name);
+      box.setAttribute('aria-label', label + ' ' + name);
+      box.addEventListener('change', () => {
+        const next = allowed.filter((_, i) => boxes[i].checked);
+        edit(v, p, next.length ? next : null);
+      });
+      boxes.push(box);
+      l.appendChild(box); l.appendChild(element('span', name)); group.appendChild(l);
+    });
+    return group;
+  }
+  // Every difference from the configured value is queued; equal values unqueue.
+  function edit(v, p, value) {
+    const target = v.target;
+    if (value === null) {
+      if (!p.current_present) unqueue(v.kind, target, p.field);
+      else queue(v.kind, {target, field: p.field, delete: true, expect: p.current}, changeLabel(target, p.field, {delete: true}));
+    } else if (p.current_present && sameValue(p.field, p.current, value)) {
+      unqueue(v.kind, target, p.field);
+    } else {
+      const change = {target, field: p.field, value};
+      if (p.current_present) change.expect = p.current; else change.expect_absent = true;
+      queue(v.kind, change, changeLabel(target, p.field, change));
+    }
+    renderStrip();
+  }
+
   $('queue-missing').addEventListener('click', async () => {
     const targets = {'openai-compatibility': new Map(), 'oauth-settings': new Map()};
-    lastModelRows.forEach(([model, variants]) => variants.forEach(c => {
-      const kind = kindFor(c);
-      if (kind && matchStatus(c, model) === 'exact') targets[kind].set(c.provider + '\u0000' + model, {provider: c.provider, model_id: model});
-    }));
-    if (!targets['openai-compatibility'].size && !targets['oauth-settings'].size) { applyStatus.textContent = 'No matched, correctable models in the current Models view.'; return; }
+    pairs.forEach(p => {
+      const k = kindFor(p);
+      if (k && matchStatus(p.provider, p.model) === 'exact') targets[k].set(p.key, {provider: p.provider, model_id: p.model});
+    });
+    if (!targets['openai-compatibility'].size && !targets['oauth-settings'].size) { applyStatus.textContent = 'No matched, editable models among the filtered models.'; return; }
     let queued = 0, skipped = 0;
-    applyStatus.textContent = 'Collecting proposals…';
+    applyStatus.textContent = 'Collecting vendor values…';
     try {
-      for (const kind of Object.keys(targets)) {
-        const list = [...targets[kind].values()];
+      for (const k of Object.keys(targets)) {
+        const list = [...targets[k].values()];
         if (!list.length) continue;
-        const section = await readSection(kind);
+        const section = await readSection(k);
         for (let i = 0; i < list.length; i += 512) {
-          const data = await plan(kind, section.text, 'propose', list.slice(i, i + 512));
+          const data = await plan(k, section.text, 'propose', list.slice(i, i + 512));
           (data && Array.isArray(data.targets) ? data.targets : []).forEach(t => {
             if (t.error || !Array.isArray(t.proposals)) { skipped++; return; }
             const target = {provider: t.provider, model_id: t.model_id};
-            t.proposals.forEach(p => { if (p.status === 'missing') { const change = proposalChange(target, p); queue(kind, change, changeLabel(target, p.field, change)); queued++; } });
+            t.proposals.forEach(p => { if (p.status === 'missing') { const change = proposalChange(target, p); queue(k, change, changeLabel(target, p.field, change)); queued++; } });
           });
         }
       }
-      applyStatus.textContent = queued + ' missing value(s) queued' + (skipped ? '; ' + skipped + ' model(s) are not correctable (see their details).' : '.');
-    } catch (_) { applyStatus.textContent = 'Proposals could not be collected. Check authentication and try again.'; }
+      applyStatus.textContent = queued + ' missing value(s) queued' + (skipped ? '; ' + skipped + ' model(s) are not editable.' : '.');
+      renderStrip();
+    } catch (_) { applyStatus.textContent = 'Vendor values could not be collected. Check authentication and try again.'; }
   });
-  $('clear-pending').addEventListener('click', () => { pending.clear(); invalidatePreview(); renderPending(); applyStatus.textContent = ''; });
+  $('clear-pending').addEventListener('click', () => { pending.clear(); invalidatePreview(); renderPending(); renderStrip(); applyStatus.textContent = ''; });
   $('preview').addEventListener('click', async () => {
     invalidatePreview();
-    if (!pending.size) { applyStatus.textContent = 'Nothing to preview.'; return; }
+    if (!pending.size) { applyStatus.textContent = 'Nothing to review.'; return; }
     applyStatus.textContent = 'Checking for Model Meta Sync…';
     try {
       const blocked = await metaSyncBlock();
@@ -431,11 +599,11 @@
       const byKind = new Map();
       pending.forEach(item => { if (!byKind.has(item.kind)) byKind.set(item.kind, []); byKind.get(item.kind).push(item.change); });
       const batches = [];
-      for (const [kind, changes] of byKind) {
-        const section = await readSection(kind);
-        const data = await plan(kind, section.text, 'apply', changes);
+      for (const [k, changes] of byKind) {
+        const section = await readSection(k);
+        const data = await plan(k, section.text, 'apply', changes);
         if (!data || typeof data.section_json !== 'string' || !Array.isArray(data.diff)) throw new Error('invalid plan');
-        batches.push({kind, etag: section.etag, sectionJSON: data.section_json, diff: data.diff, warnings: Array.isArray(data.warnings) ? data.warnings : [], changes});
+        batches.push({kind: k, etag: section.etag, sectionJSON: data.section_json, diff: data.diff, warnings: Array.isArray(data.warnings) ? data.warnings : [], changes});
       }
       let total = 0;
       batches.forEach(b => {
@@ -451,7 +619,7 @@
       applyStatus.textContent = previewed.length ? total + ' field change(s) previewed. Nothing has been written yet.' : 'Nothing to write.';
     } catch (err) {
       invalidatePreview();
-      applyStatus.textContent = err && err.status === 409 ? 'A configured value changed since it was queued. Review the model again.' : err && err.status === 422 ? 'A change cannot be applied: ' + err.message : 'Preview failed. Check authentication and try again.';
+      applyStatus.textContent = err && err.status === 409 ? 'A configured value changed since it was queued. Revert the change and edit the model again.' : err && err.status === 422 ? 'A change cannot be applied: ' + err.message : 'Preview failed. Check authentication and try again.';
     }
   });
   applyButton.addEventListener('click', async () => {
@@ -503,6 +671,7 @@
       applyStatus.textContent = 'The write result is unknown after an error. Reload the page and review the values before retrying.';
     }
     clear(previewResult); renderPending(); renderHistory();
+    if (written) showModel();
   });
   function renderHistory() {
     clear(historyList);
@@ -514,7 +683,7 @@
         if (h.new === null) change.expect_absent = true; else change.expect = h.new;
         if (h.old === null) change.delete = true; else change.value = h.old;
         queue(h.kind, change, 'Undo: ' + changeLabel(h.target, h.field, change));
-        applyStatus.textContent = 'Undo queued. Preview and apply it like any other change.';
+        applyStatus.textContent = 'Undo queued. Review and apply it like any other change.';
       });
       li.appendChild(undo); historyList.appendChild(li);
     });
@@ -528,20 +697,112 @@
       return true;
     } catch (_) { return false; }
   }
+  function stamp() { return new Date().toISOString().replace(/[:.]/g, '-'); }
   $('backup').addEventListener('click', async () => {
     try {
       const response = await managementFetch('/v8/management/config.yaml', {method: 'GET'});
       if (!response.ok) throw new Error('backup unavailable');
-      const stamp = new Date().toISOString().replace(/[:.]/g, '-');
-      applyStatus.textContent = download('cliproxyapi-config-' + stamp + '.yaml', 'application/yaml', await response.text()) ? 'Backup downloaded. It contains upstream API keys; store it privately.' : 'Downloads are not available in this view.';
-    } catch (_) { applyStatus.textContent = 'The config backup could not be read.'; }
+      applyStatus.textContent = download('cliproxyapi-config-' + stamp() + '.yaml', 'application/yaml', await response.text()) ? 'Config exported. It contains upstream API keys; store it privately.' : 'Downloads are not available in this view.';
+    } catch (_) { applyStatus.textContent = 'The config could not be exported.'; }
   });
   $('export-history').addEventListener('click', () => {
     applyStatus.textContent = download('model-inspector-history.json', 'application/json', JSON.stringify(history, null, 2)) ? 'History exported (no secrets).' : 'Downloads are not available in this view.';
   });
+
+  // ---- Config import: whole-file replace via PUT config.yaml with If-Match ----
+  const importFile = $('import-file'), importPanel = $('import-panel'), importSummary = $('import-summary');
+  const importConfirm = $('import-confirm'), importBackup = $('import-backup');
+  const MAX_IMPORT_BYTES = 8 << 20;
+  let importState = null;
+  // Top-level keys only: enough to spot a wrong or truncated file without
+  // parsing YAML; the core validates the file itself.
+  function topKeys(text) {
+    const keys = new Set();
+    text.split(/\r?\n/).forEach(line => { const m = /^([A-Za-z0-9_.-]+)\s*:/.exec(line); if (m) keys.add(m[1]); });
+    return keys;
+  }
+  function cancelImport(message) {
+    importState = null; importConfirm.disabled = true; importPanel.hidden = true; clear(importSummary);
+    if (message !== undefined) applyStatus.textContent = message;
+  }
+  importFile.addEventListener('change', async () => {
+    const file = importFile.files && importFile.files[0];
+    importFile.value = '';
+    cancelImport();
+    if (!file) return;
+    importPanel.hidden = false;
+    if (!(file.size > 0 && file.size <= MAX_IMPORT_BYTES)) { importSummary.appendChild(element('p', 'The file must be between 1 byte and 8 MB.')); return; }
+    try {
+      const text = await file.text();
+      const response = await managementFetch('/v8/management/config.yaml', {method: 'GET'});
+      if (!response.ok || !header(response, 'ETag')) throw new Error('config unavailable');
+      const current = await response.text(), etag = header(response, 'ETag');
+      const now = topKeys(current), next = topKeys(text);
+      const list = element('ul');
+      list.appendChild(element('li', 'File: ' + file.name + ' · ' + text.length + ' characters · ' + text.split(/\r?\n/).length + ' lines'));
+      list.appendChild(element('li', 'Current config: ' + current.length + ' characters · ' + current.split(/\r?\n/).length + ' lines'));
+      if (!next.size) { list.appendChild(element('li', 'The file has no top-level YAML keys; it does not look like a config. Import is not offered.')); importSummary.appendChild(list); return; }
+      const added = [...next].filter(k => !now.has(k)), removed = [...now].filter(k => !next.has(k));
+      list.appendChild(element('li', 'Top-level sections only in the file: ' + (added.join(', ') || 'none')));
+      list.appendChild(element('li', 'Top-level sections that would be removed: ' + (removed.join(', ') || 'none')));
+      if (text === current) list.appendChild(element('li', 'The file is identical to the current config.'));
+      importSummary.appendChild(list);
+      importSummary.appendChild(element('p', 'The whole config file is replaced. The core validates it and reloads asynchronously; it re-encodes the YAML, so comments may be lost.', 'hint'));
+      importState = {text, current, etag};
+      importConfirm.disabled = false;
+    } catch (_) { importSummary.appendChild(element('p', 'The file or the current config could not be read. Check authentication and try again.')); }
+  });
+  $('import-cancel').addEventListener('click', () => cancelImport('Import cancelled.'));
+  importConfirm.addEventListener('click', async () => {
+    const s = importState;
+    if (!s) return;
+    importConfirm.disabled = true;
+    if (importBackup.checked && !download('cliproxyapi-config-before-import-' + stamp() + '.yaml', 'application/yaml', s.current)) {
+      applyStatus.textContent = 'The backup download is not available in this view, so nothing was imported. Untick the backup option to import without it.';
+      importConfirm.disabled = false;
+      return;
+    }
+    try {
+      const response = await managementFetch('/v8/management/config.yaml', {method: 'PUT', headers: {'Content-Type': 'application/yaml', 'If-Match': s.etag}, body: s.text});
+      if (response.status === 412 || response.status === 409) return cancelImport('The config changed after the file was checked, so nothing was imported. Choose the file again.');
+      if (!response.ok) {
+        let detail = '';
+        try { const data = await response.json(); detail = String((data && (data.message || data.error)) || '').slice(0, 300); } catch (_) { detail = ''; }
+        importConfirm.disabled = false;
+        applyStatus.textContent = 'The core rejected the file (HTTP ' + response.status + ')' + (detail ? ': ' + detail : '') + '. Nothing was imported.';
+        return;
+      }
+      pending.clear(); invalidatePreview(); renderPending();
+      cancelImport('Config replaced. The core reloads asynchronously; the page reloads its data now.');
+      load();
+    } catch (_) {
+      cancelImport('The import result is unknown after an error. Reload the page and check the config before retrying.');
+    }
+  });
+
+  // ---- Manual models.dev lookup ----
   const referenceStart = $('reference-start'), referenceCheck = $('reference-check'), referenceCancel = $('reference-cancel');
   const referenceStatus = $('reference-status'), referenceResult = $('reference-result');
   let referenceToken = '', referenceGeneration = 0;
+  function optionalValue(value) {
+    return value && value.Present === true ? JSON.stringify(value.Value) : 'unknown (not present in reference)';
+  }
+  function referenceFields(result) {
+    const list = element('ul');
+    [['Context limit', 'context_limit'], ['Input limit', 'input_limit'], ['Output limit', 'output_limit'],
+      ['Attachment', 'attachment'], ['Reasoning', 'reasoning'], ['Tool calls', 'tool_call'],
+      ['Structured output', 'structured_output'], ['Temperature', 'temperature'],
+      ['Input modalities', 'input_modalities'], ['Output modalities', 'output_modalities'],
+      ['Reasoning options', 'reasoning_options']].forEach(([label, field]) => {
+      const value = result[field];
+      let display = optionalValue(value);
+      if (field === 'reasoning_options' && value && value.Present === true && Array.isArray(value.Value)) {
+        display = value.Value.map(option => 'type ' + JSON.stringify(option.Kind) + ', values ' + optionalValue(option.Values) + ', min ' + optionalValue(option.Min) + ', max ' + optionalValue(option.Max)).join(' | ') || '[]';
+      }
+      list.appendChild(element('li', label + ' — models.dev reference: ' + display));
+    });
+    return list;
+  }
   async function referenceCommand(body) {
     const response = await managementFetch('/v0/management/model-inspector/reference', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
     if (!response.ok) throw new Error('reference unavailable');
@@ -552,7 +813,7 @@
     clear(referenceResult);
     referenceResult.appendChild(element('p', 'models.dev reference only — not manufacturer or account evidence and not a change recommendation.'));
     referenceResult.appendChild(element('p', 'Exact pair: ' + result.provider_id + ' / ' + result.model_id));
-    referenceResult.appendChild(element('p', sourceText(result.source)));
+    referenceResult.appendChild(element('p', 'Source: ' + result.source.Origin + ' · retrieved: ' + result.source.RetrievedAt + ' · SHA-256: ' + result.source.SHA256));
     referenceResult.appendChild(referenceFields(result));
   }
   async function pollReference(generation) {
@@ -610,8 +871,17 @@
       if (generation === referenceGeneration) { referenceCheck.disabled = false; referenceCancel.disabled = false; referenceStatus.textContent = 'Cancel request failed; try again.'; }
     }
   });
-  [search, provider, kind, state, match, view].forEach(control => control.addEventListener(control === search ? 'input' : 'change', () => { limit = 100; render(); }));
-  more.addEventListener('click', () => { limit += 100; render(); });
+
+  [search, provider, kind, state, match].forEach(control => control.addEventListener(control === search ? 'input' : 'change', () => { limit = 100; render(false); }));
+  modelSelect.addEventListener('change', () => { selected = modelSelect.value; renderPicker(true); });
+  function step(delta) {
+    const index = pairs.findIndex(p => p.key === selected) + delta;
+    if (index < 0 || index >= pairs.length) return;
+    selected = pairs[index].key; renderPicker(true);
+  }
+  prevButton.addEventListener('click', () => step(-1));
+  nextButton.addEventListener('click', () => step(1));
+  more.addEventListener('click', () => { limit += 100; renderCredentials(); });
   refresh.addEventListener('click', load);
   const keyBox = $('key-box'), keyInput = $('key-input');
   function useKey() {

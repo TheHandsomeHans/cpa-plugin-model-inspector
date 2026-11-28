@@ -100,6 +100,24 @@ func (d *Document) Model(providerID, modelID string) (Model, error) {
 
 // Occurrences lists the providers that contain this exact model ID. It is
 // intended to display ambiguity for manual selection; it never picks a winner.
+// FoldedOccurrences returns, per provider, the catalog model IDs equal to
+// modelID under Unicode case folding (exact-case IDs included).
+func (d *Document) FoldedOccurrences(modelID string) map[string][]string {
+	out := map[string][]string{}
+	if d == nil || modelID == "" {
+		return out
+	}
+	for _, id := range d.ordered {
+		for mid := range d.models[id] {
+			if strings.EqualFold(mid, modelID) {
+				out[id] = append(out[id], mid)
+			}
+		}
+		sort.Strings(out[id])
+	}
+	return out
+}
+
 func (d *Document) Occurrences(modelID string) []ProviderInfo {
 	if d == nil || modelID == "" {
 		return nil

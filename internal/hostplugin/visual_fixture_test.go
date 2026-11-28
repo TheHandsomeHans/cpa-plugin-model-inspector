@@ -36,7 +36,8 @@ func TestVisualFixture(t *testing.T) {
 	}
 	hostModels, _ := json.Marshal(map[string]any{"credentials": []any{
 		map[string]any{"id": "fixture-oauth-1", "auth_index": "fixture-1", "provider": "example-oauth", "auth_kind": "oauth", "models": models},
-		map[string]any{"id": "fixture-api-1", "auth_index": "fixture-2", "provider": "openai-compatible-example", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model"}},
+		map[string]any{"id": "fixture-api-1", "auth_index": "fixture-2", "provider": "openai-compatible-example", "auth_kind": "api_key", "models": []string{"chat-mini", "budget-model", "my-chat"}},
+		map[string]any{"id": "fixture-oauth-2", "auth_index": "fixture-3", "provider": "claude", "auth_kind": "oauth", "models": []string{"chat-mini", "my-alias"}},
 	}})
 	p, err := New(func(method string, _ []byte) (json.RawMessage, error) {
 		switch method {
@@ -65,8 +66,10 @@ func TestVisualFixture(t *testing.T) {
 	// Simulated core config API: sections with ETag, PUT only with matching If-Match.
 	var cfgMu sync.Mutex
 	sections := map[string][]byte{
-		"api-keys/openai-compatibility": []byte(`[{"name":"example","keys":[{"api-key":"synthetic-visual-key"}],"models":[{"name":"chat-mini","display-name":"Old Name"},{"name":"budget-model"}]}]`),
+		"api-keys/openai-compatibility": []byte(`[{"name":"example","keys":[{"api-key":"synthetic-visual-key"}],"models":[{"name":"chat-mini","display-name":"Old Name"},{"name":"budget-model"},{"name":"chat-mini","alias":"my-chat"}]}]`),
+		"oauth/model-alias":             []byte(`{"claude":[{"name":"chat-mini","alias":"my-alias","fork":true}]}`),
 	}
+	configYAML := []byte("api-keys:\n  openai-compatibility:\n    - name: example\n      api-key-entries:\n        - api-key: synthetic-visual-key\nrouting:\n  strategy: round-robin\n")
 	revision := 1
 	etag := func() string { return fmt.Sprintf("\"fixture-rev-%d\"", revision) }
 
@@ -120,6 +123,46 @@ func TestVisualFixture(t *testing.T) {
 	mux.HandleFunc("/v8/management/plugins", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprint(w, `{"plugins_enabled":true,"plugins":[{"id":"model-inspector","enabled":true,"registered":true}]}`)
+	})
+	mux.HandleFunc("/v8/management/routing/model-definitions/", func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/claude") {
+			http.Error(w, `{"error":"unknown channel"}`, http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"channel":"claude","models":[{"id":"chat-mini","display_name":"Chat Mini (core)","context_length":150000,"max_completion_tokens":32000,"supportedInputModalities":["TEXT","IMAGE"],"thinking":{"levels":["low","medium","high"]}}]}`)
+	})
+	mux.HandleFunc("/v8/management/config.yaml", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		cfgMu.Lock()
+		defer cfgMu.Unlock()
+		switch r.Method {
+		case http.MethodGet:
+			w.Header().Set("ETag", etag())
+			w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+			_, _ = w.Write(configYAML)
+		case http.MethodPut:
+			if r.Header.Get("If-Match") != etag() {
+				http.Error(w, `{"error":"precondition_failed"}`, http.StatusPreconditionFailed)
+				return
+			}
+			body, _ := io.ReadAll(io.LimitReader(r.Body, 8<<20))
+			if !bytes.Contains(body, []byte(":")) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				fmt.Fprint(w, `{"error":"invalid_config","message":"yaml: not a mapping"}`)
+				return
+			}
+			configYAML = body
+			revision++
+			w.Header().Set("ETag", etag())
+			fmt.Fprint(w, `{"status":"ok"}`)
+		default:
+			http.Error(w, "unsupported", http.StatusMethodNotAllowed)
+		}
 	})
 	mux.HandleFunc("/v8/management/config/", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer synthetic-fixture-key" {

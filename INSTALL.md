@@ -1,51 +1,55 @@
-# Installation, erster Einsatz und Rückweg
+# Installation, first use and rollback
 
-Diese Anleitung bringt den Model Inspector in eine bestehende EasyCLIProxyAPI-Installation. Der reguläre Weg führt über den **eigenen Plugin-Store**: Das private Repository `TheHandsomeHans/cpa-plugin-model-inspector` stellt Releases und [store/registry.json](store/registry.json) bereit. Eine manuelle Installation ist in Abschnitt 6 als Notweg beschrieben. Jeder Schritt ist umkehrbar. Die Befehle verwenden den Pfad einer Beispielinstallation (`C:\EasyCLIProxyAPI\cpa-core`); passe `$core` an, falls deine Installation woanders liegt.
+This guide adds the Model Inspector to an existing EasyCLIProxyAPI installation. The regular path is the **own plugin store**: the repository `TheHandsomeHans/cpa-plugin-model-inspector` provides releases and [store/registry.json](store/registry.json). Manual installation is the fallback in section 6. Every step can be undone. The commands use the path of an example installation (`C:\EasyCLIProxyAPI\cpa-core`); adjust `$core` if yours is elsewhere.
 
-> **Risiko:** Native Plugins laufen im Core-Prozess. Ein Fehler im Plugin kann den Core beeinträchtigen. Getestet wurde gegen einen isolierten Test-Core und gegen eine Kopie der installierten Core-EXE (8.1.4) mit synthetischen Daten (siehe [TEST_REPORT.md](TEST_REPORT.md)), nicht gegen eine Installation mit echten Zugangsdaten und nicht im Desktop-WebView. Plane den ersten Einsatz zu einem Zeitpunkt, an dem ein kurzer Ausfall des Proxys nicht stört.
+> **Risk:** native plugins run inside the core process, so a plugin fault can affect the core. Tests ran against an isolated test core and against a copy of the installed core executable with synthetic data (see [TEST_REPORT.md](TEST_REPORT.md)). Plan the first use for a time when a short proxy outage does not matter.
 
-## Was das Plugin tut und was nicht
+## What the plugin does and does not do
 
-- **Lesen:**
-  - Inventar aus der Host-Registry.
-  - Abgleich mit dem öffentlichen models.dev-Katalog: Download beim Öffnen der Seite, höchstens alle 24 Stunden, ohne Zugangsdaten.
-  - Keine Inference, keine LLM-Kosten.
-- **Schreiben** nur auf deinen Klick, nach einer Vorschau:
-  - Die Plugin-Seite schreibt über die Config-API des Cores mit `If-Match`.
-  - Das Plugin selbst greift nie auf `config.yaml` zu.
-- **Was geschrieben werden kann:**
-  - OpenAI-kompatible Provider: `max-context-length`, `display-name`, `input-/output-modalities`, `thinking.levels`.
-  - OAuth-Channels: `oauth.settings.<channel>` mit `max-context-length`.
-  - Output-Limits nicht, weil die Core-Konfiguration kein Feld dafür hat.
-- **Nebenwirkung jedes Schreibvorgangs:** Der Core ersetzt die ganze Liste `api-keys.openai-compatibility` bzw. die Map `oauth.settings`. **Kommentare darin gehen verloren** und die Schlüssel werden alphabetisch sortiert. Die übrige Datei formatiert der Core neu.
+- **Reads:**
+  - The inventory from the host registry.
+  - The public models.dev catalog: downloaded when the page opens, at most every 24 hours, without credentials.
+  - The core's own model catalog and the global OAuth aliases, via the management API.
+  - No inference, no LLM cost.
+- **Writes** only after your click and a preview:
+  - The plugin page writes through the core's config API with `If-Match`.
+  - The plugin itself never touches `config.yaml`.
+- **What can be written:**
+  - OpenAI-compatible providers: `max-context-length`, `display-name`, input/output modalities, `thinking.levels`.
+  - OAuth channels: `oauth.settings.<channel>` `max-context-length`.
+  - Not output limits; the core config has no field for them.
+  - A whole config file, through **Import config** (with a summary and confirmation first).
+- **Side effect of every write:** the core replaces the whole `api-keys.openai-compatibility` list or `oauth.settings` map. **Comments inside are lost**, and keys are sorted alphabetically. The core reformats the rest of the file too.
 
-## 1. Vorbereitung
+## 1. Preparation
 
-### 1.1 GitHub-Token für den privaten Store anlegen
+### 1.1 GitHub token for a private store
 
-Der Core braucht Lesezugriff auf das private Repository: für `store/registry.json` und für die Release-Dateien.
+Skip this step once the repository is public. A private repository needs read access for the core: for `store/registry.json` and for the release files.
 
-1. Lege auf GitHub unter **Settings → Developer settings → Personal access tokens → Fine-grained tokens** ein neues Token an:
+1. Create a new token on GitHub under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**:
    - **Repository access:** Only select repositories → `cpa-plugin-model-inspector`.
-   - **Permissions:** Repository permissions → **Contents: Read-only**. Metadata: Read-only wird automatisch gesetzt.
-   - **Ablaufdatum:** nach deinem Ermessen. Nach Ablauf schlagen nur Store-Abrufe fehl, das installierte Plugin läuft weiter.
-2. Speichere das Token als Benutzer-Umgebungsvariable. Füge es beim Ausführen selbst ein; es landet so nicht in der Config:
+   - **Permissions:** Repository permissions → **Contents: Read-only**. Metadata: Read-only is set automatically.
+   - **Expiry:** your choice. After it expires, only store requests fail; the installed plugin keeps running.
+2. Store the token as a user environment variable. Paste it yourself when prompted, so it never lands in the config:
 
    ```powershell
-   [Environment]::SetEnvironmentVariable('CPA_STORE_GITHUB_TOKEN', (Read-Host 'GitHub-Token' -MaskInput), 'User')
+   [Environment]::SetEnvironmentVariable('CPA_STORE_GITHUB_TOKEN', (Read-Host 'GitHub token' -MaskInput), 'User')
    ```
 
-3. Damit der Core die Variable erbt, **EasyCLIProxyAPI vollständig beenden und neu starten**. Meldet der Store später `plugin store auth env CPA_STORE_GITHUB_TOKEN is empty`, melde dich einmal von Windows ab und wieder an.
+3. **Quit EasyCLIProxyAPI completely and start it again** so the core inherits the variable. If the store later reports `plugin store auth env CPA_STORE_GITHUB_TOKEN is empty`, sign out of Windows once and back in.
 
-### 1.2 Model Meta Sync prüfen
+The desktop app's own plugin update check does not use this token. For a private repository it shows `Failed to fetch latest GitHub release (404 Not Found)`. Installing and updating through the core's store still works.
 
-Model Meta Sync schreibt dieselben Modellfelder direkt in die Datei. Im Standardmodus `missing` füllt es nur fehlende Felder und stört nicht. Steht es auf `mode: always` (bzw. `overwrite`/`refresh`) oder hat es `overwrite_fields`, würde es Korrekturen beim nächsten Start überschreiben. Der Inspector sperrt dann das Schreiben und zeigt einen Hinweis.
+### 1.2 Check Model Meta Sync
 
-Wenn du Model Meta Sync nicht brauchst, deaktiviere es in EasyCLIProxyAPI unter **Plugins**. Alternativ setzt du in seinen Einstellungen `sync_on_start: false` und `interval_minutes: 0`.
+Model Meta Sync writes the same model fields directly into the file. In its default mode `missing` it only fills missing fields and does not interfere. With `mode: always` (or `overwrite`/`refresh`) or with `overwrite_fields`, it would overwrite corrections at the next start. The inspector then blocks writing and shows a notice.
 
-### 1.3 Sicherung anlegen
+If you do not need Model Meta Sync, disable it in EasyCLIProxyAPI under **Plugins**. Alternatively, set `sync_on_start: false` and `interval_minutes: 0` in its settings.
 
-Diese Kopie ist **bytegenau** und dein wichtigster Rückweg. Die Sicherungsdatei enthält deine API-Keys, bewahre sie privat auf.
+### 1.3 Make a backup
+
+This copy is **byte-exact** and your most important way back. It contains your API keys; keep it private.
 
 ```powershell
 $core = 'C:\EasyCLIProxyAPI\cpa-core'
@@ -54,16 +58,16 @@ New-Item -ItemType Directory -Path $backup | Out-Null
 Copy-Item "$core\config.yaml" $backup
 Copy-Item "$core\plugins" $backup -Recurse
 (Get-FileHash "$backup\config.yaml" -Algorithm SHA256).Hash | Set-Content "$backup\config.yaml.sha256"
-"Sicherung: $backup"
+"Backup: $backup"
 ```
 
-## 2. Eigenen Store eintragen und installieren
+## 2. Add the store and install
 
-1. **Store-Quelle eintragen.** Ergänze in `config.yaml` unter dem vorhandenen Abschnitt `plugins:` diese beiden Einträge, entweder im Config-Editor von EasyCLIProxyAPI oder mit beendetem EasyCLIProxyAPI in einem Texteditor:
+1. **Add the store source.** Add these entries under the existing `plugins:` section of `config.yaml`. Use EasyCLIProxyAPI's config editor, or a text editor while EasyCLIProxyAPI is closed. `store-auth` is only needed while the repository is private:
 
    ```yaml
    plugins:
-     # ... vorhandene Einträge (enabled, dir, configs) bleiben unverändert ...
+     # ... existing entries (enabled, dir, configs) stay unchanged ...
      store-sources:
        - https://raw.githubusercontent.com/TheHandsomeHans/cpa-plugin-model-inspector/main/store/registry.json
      store-auth:
@@ -77,86 +81,87 @@ Copy-Item "$core\plugins" $backup -Recurse
          token-env: CPA_STORE_GITHUB_TOKEN
    ```
 
-   Das Token gilt nur für URLs dieses einen Repositorys. Der offizielle Store bleibt als Quelle erhalten.
+   The token applies only to URLs of this one repository. The official store stays a source.
 
-2. **Installieren:** In EasyCLIProxyAPI unter **Plugins → Store** erscheint die zusätzliche Quelle mit **Model Inspector**. Klicke auf Installieren. Der Core
-   - lädt das neueste Release (`model-inspector_<version>_windows_amd64.zip` und `checksums.txt`),
-   - prüft die SHA-256-Prüfsumme und bricht bei einer Abweichung ab,
-   - legt die DLL als `plugins\windows\amd64\model-inspector-v<version>.dll` ab,
-   - aktiviert das Plugin in der Config (`plugins.configs.model-inspector`).
+2. **Install.** In EasyCLIProxyAPI under **Plugins → Store**, the extra source shows **Model Inspector**. Click Install. The core then:
+   - downloads the latest release (`model-inspector_<version>_windows_amd64.zip` and `checksums.txt`),
+   - checks the SHA-256 checksum and aborts on a mismatch,
+   - stores the DLL as `plugins\windows\amd64\model-inspector-v<version>.dll`,
+   - enables the plugin in the config (`plugins.configs.model-inspector`).
 
-   Meldet der Store, dass ein Neustart nötig ist, starte EasyCLIProxyAPI neu.
+   If the store says a restart is needed, restart EasyCLIProxyAPI.
 
-   Ob die Store-Oberfläche von EasyCLIProxyAPI 0.3.120 zusätzliche Quellen anzeigt, ist nicht geprüft. Der Core stellt sie über `GET /v8/management/plugins/store` bereit. Fehlt der Eintrag in der Oberfläche, nutze den Notweg aus Abschnitt 6.
+3. **Model Inspector** appears in the plugin menu. Open it.
 
-3. Im Plugin-Menü erscheint **Model Inspector**. Öffne ihn.
+**Updates:** a new release shows up in the store as an update and installs the same way. The core loads the highest version. It deletes the older DLL itself; if the file is still locked, it does so at the next start.
 
-**Updates:** Ein neues Release im Repository zeigt der Store als Update an. Die Installation läuft genauso. Ist das alte Plugin geladen, verlangt der Core einen Neustart.
+## 3. First use: read first, then one single change
 
-## 3. Erster Einsatz: erst lesen, dann eine einzelne Änderung
+1. **Read only:**
+   - Check that the inventory, providers and models look plausible.
+   - Wait until the top shows "models.dev catalog retrieved … (current)".
+   - Pick a few well-known models in the **Model** dropdown and compare the three cards: Current, Vendor, Core catalog.
+2. **One single change:**
+   1. Pick an OpenAI-compatible model whose badge says "models.dev match".
+   2. In the **Current** card, click **Use vendor value** for **Context length**. The old value now appears struck through in red, and the change is queued.
+   3. Click **Export config** (in addition to the backup from 1.3).
+   4. Click **Review & apply changes** and check the "old → new" line and the notes.
+   5. Click **Apply previewed changes**. Expect "Saved and read back".
+3. **Check outside the plugin:**
+   - Check in EasyCLIProxyAPI's provider editor that the model has the value.
+   - Send a normal request through that provider.
+   - Check that the other providers still work.
+4. Only then apply more values, for example with **Queue missing vendor values (filtered models)**.
 
-1. **Nur lesen:**
-   - Prüfe, ob Inventar, Provider und Modelle plausibel aussehen.
-   - Warte, bis oben „models.dev catalog retrieved … (current)“ steht.
-   - Sieh dir Abzeichen und Werte einiger bekannter Modelle an. Sie sollten zu den Herstellerangaben passen.
-2. **Eine einzelne Änderung:**
-   1. Wähle bei einem OpenAI-kompatiblen Provider ein Modell mit Abzeichen „models.dev match“.
-   2. Klicke **Review config values**, lass nur **Context length** angehakt und klicke **Queue selected**.
-   3. Klicke **Download config backup** (zusätzlich zur Sicherung aus 1.3).
-   4. Klicke **Preview pending changes** und prüfe die Zeile „alt → neu“ und die Hinweise.
-   5. Klicke **Apply previewed changes**. Erwartet wird „Saved and read back“.
-3. **Kontrolle außerhalb des Plugins:**
-   - Prüfe im Provider-Editor von EasyCLIProxyAPI, dass der Wert beim Modell steht.
-   - Schicke eine normale Anfrage über diesen Provider.
-   - Prüfe, dass die übrigen Provider weiter funktionieren.
-4. Erst danach weitere Werte übernehmen, zum Beispiel per **Queue missing values for listed models**.
+## 4. Rollback
 
-## 4. Rückweg
+Pick the smallest step that fits:
 
-Wähle den kleinsten passenden Schritt:
-
-| Situation | Rückweg |
+| Situation | Rollback |
 |---|---|
-| Eine einzelne Änderung soll weg | In „Changes in this session“ **Queue undo** → Vorschau → Übernehmen. Der Verlauf gilt nur, solange die Seite offen ist. Vorher **Export history** nutzen, wenn du die Werte festhalten willst. |
-| Mehrere Änderungen sollen weg oder die Seite ist schon geschlossen | Werte im Provider-Editor von EasyCLIProxyAPI zurücksetzen, oder die Config aus der Sicherung zurückspielen (nächste Zeile). |
-| Config komplett auf den Stand vor der Installation | EasyCLIProxyAPI beenden, dann `Copy-Item "$backup\config.yaml" "$core\config.yaml" -Force`, EasyCLIProxyAPI starten. Danach sind auch spätere, nicht vom Plugin stammende Config-Änderungen weg. |
-| Plugin abschalten | In EasyCLIProxyAPI unter **Plugins** `model-inspector` deaktivieren. Die Config-Werte bleiben, wie sie sind. |
-| Plugin entfernen | Unter **Plugins** `model-inspector` entfernen. Alternativ: deaktivieren, EasyCLIProxyAPI beenden, `Remove-Item "$core\plugins\windows\amd64\model-inspector-v*.dll"`, starten. Eine Schattenkopie unter `.shadow` verwaltet der Core selbst. |
-| Eigenen Store wieder entfernen | `store-sources`- und `store-auth`-Einträge aus Abschnitt 2, Schritt 1 löschen, dann die Umgebungsvariable entfernen: `[Environment]::SetEnvironmentVariable('CPA_STORE_GITHUB_TOKEN', $null, 'User')`. Das Token auf GitHub widerrufen. |
-| Core startet nach der Installation nicht mehr | EasyCLIProxyAPI beenden, DLL wie oben entfernen, starten. Hilft das nicht, Config aus der Sicherung zurückspielen. |
+| A queued change should not be written | **↺ Revert** at the field, **Remove** in the pending list, or **Discard all changes**. |
+| One written change should go | In "Changes in this session", click **Queue undo**, then review and apply. The history lives only while the page is open; use **Export history** first if you want to keep the values. |
+| Several changes should go, or the page is already closed | Reset the values in EasyCLIProxyAPI's provider editor, or restore the config (next rows). |
+| Restore a config exported from the page | **Import config**, pick the file, check the summary, confirm. The current config is downloaded first unless you untick that. |
+| Config back to the state before installation | Quit EasyCLIProxyAPI, run `Copy-Item "$backup\config.yaml" "$core\config.yaml" -Force`, start EasyCLIProxyAPI. Later config changes not made by the plugin are lost too. |
+| Turn the plugin off | Disable `model-inspector` in EasyCLIProxyAPI under **Plugins**. Config values stay as they are. |
+| Remove the plugin | Remove `model-inspector` under **Plugins**. Alternatively: disable it, quit EasyCLIProxyAPI, run `Remove-Item "$core\plugins\windows\amd64\model-inspector-v*.dll"`, start again. The core manages the shadow copy under `.shadow` itself. |
+| Remove the own store | Delete the `store-sources` and `store-auth` entries from section 2, step 1. Remove the environment variable with `[Environment]::SetEnvironmentVariable('CPA_STORE_GITHUB_TOKEN', $null, 'User')` and revoke the token on GitHub. |
+| The core no longer starts after installation | Quit EasyCLIProxyAPI, remove the DLL as above, start again. If that does not help, restore the config from the backup. |
 
-## 5. Geprüft vor dem Release
+## 5. Verified before release
 
-- Der Store-Client des Cores (`sdk/pluginstore`, Install-Typ `github-release`) hat das Release-Paket offline installiert (`scripts/test-store-install.ps1`). Geprüft wurden:
-  - öffentlicher Abruf und privater Abruf mit Token über genau die `store-auth`-Regeln aus Abschnitt 2;
-  - Abbruch ohne Token und bei manipulierter Prüfsumme;
-  - die installierte DLL ist bytegleich mit dem Build.
-- Der echte Abruf von GitHub mit deinem Token ist erst bei deiner Installation belegt.
+- The core's store client (`sdk/pluginstore`, install type `github-release`) installed the release package offline (`scripts/test-store-install.ps1`). The test covers:
+  - public access, and private access with a token through exactly the `store-auth` rules from section 2;
+  - abort without a token and with a tampered checksum;
+  - the installed DLL is byte-identical to the build.
+- A real store install from GitHub was done by the user with 0.1.0. The plugin page worked in the desktop app, and from 0.1.1 also in the web UI.
 
-## 6. Notweg: manuelle Installation
+## 6. Fallback: manual installation
 
-Nur wenn der Store nicht nutzbar ist. Lade aus dem Release `model-inspector_<version>_windows_amd64.zip` und `checksums.txt` herunter und entpacke das ZIP nach `$pkg`.
+Only if the store cannot be used. Download `model-inspector_<version>_windows_amd64.zip` and `checksums.txt` from the release and unpack the ZIP to `$pkg`.
 
 ```powershell
-$pkg = 'C:\Pfad\zum\entpackten\Paket'
-# Prüfsumme des ZIP muss mit checksums.txt übereinstimmen:
-(Get-FileHash 'C:\Pfad\zu\model-inspector_0.1.1_windows_amd64.zip' -Algorithm SHA256).Hash.ToLower()
+$pkg = 'C:\path\to\unpacked\package'
+$version = '0.2.0'
+# The ZIP hash must match checksums.txt:
+(Get-FileHash "C:\path\to\model-inspector_${version}_windows_amd64.zip" -Algorithm SHA256).Hash.ToLower()
 ```
 
-1. EasyCLIProxyAPI beenden und prüfen, dass kein Core läuft: `Get-Process cli-proxy-api -ErrorAction SilentlyContinue` darf nichts ausgeben.
-2. DLL kopieren. Der Befehl bricht ab, statt eine vorhandene Datei zu überschreiben:
+1. Quit EasyCLIProxyAPI and make sure no core is running: `Get-Process cli-proxy-api -ErrorAction SilentlyContinue` must print nothing.
+2. Copy the DLL. The command stops instead of overwriting an existing file:
 
    ```powershell
-   $target = "$core\plugins\windows\amd64\model-inspector-v0.1.1.dll"
-   if (Test-Path $target) { throw "Es gibt bereits $target - zuerst Abschnitt 4 (Plugin entfernen) befolgen." }
-   Copy-Item "$pkg\model-inspector-v0.1.1.dll" $target
+   $target = "$core\plugins\windows\amd64\model-inspector-v$version.dll"
+   if (Test-Path $target) { throw "$target already exists - follow section 4 (remove the plugin) first." }
+   Copy-Item "$pkg\model-inspector-v$version.dll" $target
    ```
 
-3. EasyCLIProxyAPI starten und unter **Plugins** `model-inspector` aktivieren. Ein neu gefundenes Plugin ist zunächst nicht aktiviert.
+3. Start EasyCLIProxyAPI and enable `model-inspector` under **Plugins**. A newly found plugin starts disabled.
 
-## 7. Bekannte Grenzen
+## 7. Known limits
 
-- Die Seite bestätigt gespeicherte Werte. Ob der Core sie nach dem asynchronen Reload anwendet, ist nur im Test-Core belegt.
-- In installierten Cores ohne den optionalen [auth_kind-Patch](patches/cliproxyapi-auth-kind.patch) zeigt das Inventar API-Key-Verbindungen als „Unknown“. Korrekturen für OpenAI-kompatible Provider funktionieren trotzdem.
-- Claude-, Codex- und Gemini-**API-Key**-Gruppen sind noch nicht unterstützt, nur OpenAI-kompatible Provider und OAuth.
-- Keine Herstellerdaten ohne exakten models.dev-Treffer beim Erstanbieter. Mehrdeutige oder ähnliche IDs bleiben Vorschläge ohne Schreibmöglichkeit.
+- The page verifies saved values. That the core applies them after its asynchronous reload is verified on the test core only.
+- Cores without the optional [auth_kind patch](patches/cliproxyapi-auth-kind.patch) show API-key connections as "Unknown". Editing OpenAI-compatible providers still works.
+- Claude, Codex and Gemini **API-key** groups are not editable yet; only OpenAI-compatible providers and OAuth are.
+- Vendor values are used only for an exact models.dev match at a first party (letter case may differ). Ambiguous or similar IDs stay suggestions. You can still type values yourself.

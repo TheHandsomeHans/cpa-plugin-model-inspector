@@ -1,7 +1,7 @@
 # Requires PowerShell 7 on Windows. This test never signals or terminates a process.
 param(
     [Parameter(Mandatory = $true)] [string] $CoreExecutable,
-    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/core-test-optin/model-inspector-v0.1.0.dll'),
+    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/build-0.2.0/model-inspector-v0.2.0.dll'),
     # Cores without the optional auth_kind patch report API-key connections as
     # unknown. This switch reports that known gap as a warning instead of
     # failing, so the write-path checks still run against such a core.
@@ -30,7 +30,7 @@ foreach ($dir in @($root, $auth, $pluginPlatform, $profile, (Join-Path $root 'tm
 }
 $core = Join-Path $root 'isolated-core.exe'
 [IO.File]::Copy($coreSource, $core, $false)
-[IO.File]::Copy($pluginSource, (Join-Path $pluginPlatform 'model-inspector-v0.1.0.dll'), $false)
+[IO.File]::Copy($pluginSource, (Join-Path $pluginPlatform ([IO.Path]::GetFileName($pluginSource))), $false)
 
 $random = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(24)).ToLowerInvariant()
 $password = 'test-only-' + $random
@@ -345,6 +345,23 @@ try {
     $oauthAfter = Get-Config 'oauth/settings'
     if ($oauthAfter.Status -eq 200 -and @(($oauthAfter.Body | ConvertFrom-Json -Depth 64).PSObject.Properties).Count -ne 0) { throw 'OAuth undo left settings behind.' }
     Write-Host 'OAuth undo: settings empty again.'
+
+    # ---- Config export/import as the page does it: GET and PUT config.yaml with If-Match ----
+    $yamlHeaders = @{ 'Content-Type' = 'application/yaml' }
+    $export = Invoke-FixtureGet $port $process.Id '/v8/management/config.yaml' $password
+    if ($export.Status -ne 200 -or -not $export.Headers['etag']) { throw "Config export returned $($export.Status)." }
+    if (-not $export.Body.Contains($syntheticApiKey)) { throw 'Exported config lacks the synthetic key.' }
+    $badYaml = Invoke-FixtureRequest $port $process.Id 'PUT' '/v8/management/config.yaml' $password "api-keys: [`n" ($yamlHeaders + @{ 'If-Match' = $export.Headers['etag'] })
+    if ($badYaml.Status -lt 400 -or $badYaml.Status -ge 500) { throw "Invalid YAML import returned $($badYaml.Status), expected 4xx." }
+    $staleYaml = Invoke-FixtureRequest $port $process.Id 'PUT' '/v8/management/config.yaml' $password '' ($yamlHeaders + @{ 'If-Match' = '"0000000000000000000000000000000000000000000000000000000000000000"' })
+    if ($staleYaml.Status -ne 412) { throw "Stale import returned $($staleYaml.Status), expected 412." }
+    $afterRejects = Invoke-FixtureGet $port $process.Id '/v8/management/config.yaml' $password
+    if ($afterRejects.Headers['etag'] -ne $export.Headers['etag']) { throw 'A rejected import changed the config.' }
+    $import = Invoke-FixtureRequest $port $process.Id 'PUT' '/v8/management/config.yaml' $password $export.Body ($yamlHeaders + @{ 'If-Match' = $export.Headers['etag'] })
+    if ($import.Status -ne 200) { throw "Config import returned $($import.Status)." }
+    if ((ConvertTo-Canonical ((Get-Config 'api-keys/openai-compatibility').Body | ConvertFrom-Json -Depth 64)) -ne $originalCanon) { throw 'Import round trip changed the API-key section.' }
+    [void](Invoke-FixtureGet $port $process.Id '/keep-alive' $password)
+    Write-Host "Config export/import: export 200 with ETag, invalid YAML $($badYaml.Status), stale ETag 412, rejected imports left the file unchanged, round trip 200 with the section unchanged."
     Write-Host 'Isolated Core write-path checks passed.'
 } finally {
     $didExit = $true; $exitCode = 0

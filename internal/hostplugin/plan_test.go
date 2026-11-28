@@ -66,6 +66,29 @@ func TestPlanProposeUsesPluginCatalog(t *testing.T) {
 	}
 }
 
+func TestPlanProposeMatchesUpstreamNameOfAlias(t *testing.T) {
+	h := newCatalogHarness(t, hostModels)
+	h.refresh(t, false)
+	section := `[{"name":"Fixture-Prov","models":[{"name":"chat-mini","alias":"my-chat"}]}]`
+	r := planCall(h.p, `{"action":"propose","kind":"openai-compatibility","section":`+section+`,"targets":[{"provider":"openai-compatible-fixture-prov","model_id":"my-chat"},{"provider":"openai-compatible-fixture-prov","model_id":"my-chat","match_id":"unknown-model"}]}`)
+	var got struct {
+		Targets []struct {
+			Upstream, Alias string
+			MatchID         string                                 `json:"match_id"`
+			Values          *struct{ Name struct{ Value string } } `json:"reference_values"`
+		} `json:"targets"`
+	}
+	if err := json.Unmarshal(r.Body, &got); err != nil || len(got.Targets) != 2 {
+		t.Fatalf("decode: %v %s", err, r.Body)
+	}
+	if a := got.Targets[0]; a.Upstream != "chat-mini" || a.Alias != "my-chat" || a.MatchID != "chat-mini" || a.Values == nil || a.Values.Name.Value != "Chat Mini" {
+		t.Fatalf("alias: %s", r.Body)
+	}
+	if b := got.Targets[1]; b.MatchID != "unknown-model" || b.Values != nil {
+		t.Fatalf("explicit match_id: %s", r.Body)
+	}
+}
+
 func TestPlanApply(t *testing.T) {
 	h := newCatalogHarness(t, hostModels)
 	r := planCall(h.p, `{"action":"apply","kind":"openai-compatibility","section":`+planSection+`,"changes":[{"target":{"provider":"openai-compatible-fixture-prov","model_id":"chat-mini"},"field":"max-context-length","value":200000}]}`)

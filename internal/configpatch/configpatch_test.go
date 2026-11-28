@@ -37,7 +37,9 @@ func decode(t *testing.T, s string) any {
 	return v
 }
 
-func openai(model string) Target { return Target{"openai-compatible-fixture-provider", model} }
+func openai(model string) Target {
+	return Target{Provider: "openai-compatible-fixture-provider", ModelID: model}
+}
 
 func TestResolveOpenAI(t *testing.T) {
 	s := decode(t, openAISection)
@@ -52,9 +54,9 @@ func TestResolveOpenAI(t *testing.T) {
 		{openai("m2"), 1, nil, "name=m2"},
 		{openai("m-upstream"), 0, ErrNotFound, ""}, // exposed under its alias only
 		{openai("M1"), 0, ErrNotFound, ""},         // no case folding of model IDs
-		{Target{"openai-compatible-missing", "m1"}, 0, ErrNotFound, ""},
-		{Target{"codex", "m1"}, 0, ErrNotFound, ""},
-		{Target{"openai-compatible-other", "m1"}, 0, nil, "name=other"},
+		{Target{Provider: "openai-compatible-missing", ModelID: "m1"}, 0, ErrNotFound, ""},
+		{Target{Provider: "codex", ModelID: "m1"}, 0, ErrNotFound, ""},
+		{Target{Provider: "openai-compatible-other", ModelID: "m1"}, 0, nil, "name=other"},
 	} {
 		loc, err := Resolve(KindOpenAI, s, tc.target)
 		if tc.wantErr != nil {
@@ -68,11 +70,11 @@ func TestResolveOpenAI(t *testing.T) {
 		}
 	}
 	dup := decode(t, `[{"name":"A","models":[{"name":"m"}]},{"name":"a ","models":[{"name":"m"}]}]`)
-	if _, err := Resolve(KindOpenAI, dup, Target{"openai-compatible-a", "m"}); !errors.Is(err, ErrAmbiguous) {
+	if _, err := Resolve(KindOpenAI, dup, Target{Provider: "openai-compatible-a", ModelID: "m"}); !errors.Is(err, ErrAmbiguous) {
 		t.Fatalf("case-colliding groups: %v", err)
 	}
 	dupModel := decode(t, `[{"name":"a","models":[{"name":"x","alias":"m"},{"name":"m"}]}]`)
-	if _, err := Resolve(KindOpenAI, dupModel, Target{"openai-compatible-a", "m"}); !errors.Is(err, ErrAmbiguous) {
+	if _, err := Resolve(KindOpenAI, dupModel, Target{Provider: "openai-compatible-a", ModelID: "m"}); !errors.Is(err, ErrAmbiguous) {
 		t.Fatalf("duplicate exposed model: %v", err)
 	}
 }
@@ -153,7 +155,7 @@ func TestApplyRejectsInvalid(t *testing.T) {
 	if _, _, err := Apply(KindOpenAI, s, nil); !errors.Is(err, ErrInvalid) {
 		t.Fatal("empty change list accepted")
 	}
-	if _, _, err := Apply(KindOAuth, decode(t, oauthSection), []Change{{Target: Target{"codex", "gpt-x"}, Field: FieldDisplayName, Value: "x"}}); !errors.Is(err, ErrInvalid) {
+	if _, _, err := Apply(KindOAuth, decode(t, oauthSection), []Change{{Target: Target{Provider: "codex", ModelID: "gpt-x"}, Field: FieldDisplayName, Value: "x"}}); !errors.Is(err, ErrInvalid) {
 		t.Fatal("OAuth display name accepted")
 	}
 }
@@ -162,9 +164,9 @@ func TestApplyOAuth(t *testing.T) {
 	s := decode(t, oauthSection)
 	before := clone(s)
 	cand, diff, err := Apply(KindOAuth, s, []Change{
-		{Target: Target{"codex", "gpt-x"}, Field: FieldContext, Value: 400000},
-		{Target: Target{"codex", "gpt-new"}, Field: FieldContext, Value: 128000},
-		{Target: Target{"Gemini-CLI", "gem"}, Field: FieldContext, Value: 1048576},
+		{Target: Target{Provider: "codex", ModelID: "gpt-x"}, Field: FieldContext, Value: 400000},
+		{Target: Target{Provider: "codex", ModelID: "gpt-new"}, Field: FieldContext, Value: 128000},
+		{Target: Target{Provider: "Gemini-CLI", ModelID: "gem"}, Field: FieldContext, Value: 1048576},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -178,22 +180,22 @@ func TestApplyOAuth(t *testing.T) {
 		t.Fatalf("got  %s\nwant %s", raw, want)
 	}
 	undone, _, err := Apply(KindOAuth, cand, []Change{
-		{Target: Target{"codex", "gpt-x"}, Field: FieldContext, Value: 1, Expect: 400000},
-		{Target: Target{"codex", "gpt-new"}, Field: FieldContext, Delete: true, Expect: 128000},
-		{Target: Target{"gemini-cli", "gem"}, Field: FieldContext, Delete: true, Expect: 1048576},
+		{Target: Target{Provider: "codex", ModelID: "gpt-x"}, Field: FieldContext, Value: 1, Expect: 400000},
+		{Target: Target{Provider: "codex", ModelID: "gpt-new"}, Field: FieldContext, Delete: true, Expect: 128000},
+		{Target: Target{Provider: "gemini-cli", ModelID: "gem"}, Field: FieldContext, Delete: true, Expect: 1048576},
 	})
 	if err != nil || !reflect.DeepEqual(undone, before) {
 		raw, _ := json.Marshal(undone)
 		t.Fatalf("undo: %v %s", err, raw)
 	}
-	if _, _, err := Apply(KindOAuth, s, []Change{{Target: Target{"codex", "al"}, Field: FieldContext, Value: 9}}); !errors.Is(err, ErrAmbiguous) {
+	if _, _, err := Apply(KindOAuth, s, []Change{{Target: Target{Provider: "codex", ModelID: "al"}, Field: FieldContext, Value: 9}}); !errors.Is(err, ErrAmbiguous) {
 		t.Fatalf("alias override must block: %v", err)
 	}
 	dup := decode(t, `{"codex":[{"name":"m"},{"name":"m","max-context-length":2}]}`)
-	if _, _, err := Apply(KindOAuth, dup, []Change{{Target: Target{"codex", "m"}, Field: FieldContext, Value: 9}}); !errors.Is(err, ErrAmbiguous) {
+	if _, _, err := Apply(KindOAuth, dup, []Change{{Target: Target{Provider: "codex", ModelID: "m"}, Field: FieldContext, Value: 9}}); !errors.Is(err, ErrAmbiguous) {
 		t.Fatalf("duplicate entries must block: %v", err)
 	}
-	if _, _, err := Apply(KindOAuth, s, []Change{{Target: Target{"openai-compatible-x", "m"}, Field: FieldContext, Value: 9}}); !errors.Is(err, ErrNotFound) {
+	if _, _, err := Apply(KindOAuth, s, []Change{{Target: Target{Provider: "openai-compatible-x", ModelID: "m"}, Field: FieldContext, Value: 9}}); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("openai provider in oauth section: %v", err)
 	}
 }
@@ -232,7 +234,7 @@ func TestDecodeLimits(t *testing.T) {
 	if _, err := Resolve(KindOpenAI, decode(t, `{}`), openai("m")); !errors.Is(err, ErrInvalid) {
 		t.Fatal("object accepted as openai list")
 	}
-	if _, err := Resolve(KindOAuth, decode(t, `[]`), Target{"codex", "m"}); !errors.Is(err, ErrInvalid) {
+	if _, err := Resolve(KindOAuth, decode(t, `[]`), Target{Provider: "codex", ModelID: "m"}); !errors.Is(err, ErrInvalid) {
 		t.Fatal("list accepted as oauth map")
 	}
 }
@@ -285,7 +287,7 @@ func TestPropose(t *testing.T) {
 		}
 	}
 	oauth := decode(t, oauthSection)
-	oloc, _ := Resolve(KindOAuth, oauth, Target{"codex", "new"})
+	oloc, _ := Resolve(KindOAuth, oauth, Target{Provider: "codex", ModelID: "new"})
 	ps := Propose(KindOAuth, oauth, oloc, Reference{ContextLimit: i64(5)})
 	if len(ps) != 1 || ps[0].Status != StatusMissing {
 		t.Fatalf("oauth: %+v", ps)

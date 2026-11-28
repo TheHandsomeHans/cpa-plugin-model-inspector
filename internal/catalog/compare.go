@@ -66,9 +66,9 @@ func evidenceOK[T any](v Value[T], id Identity, opts Options) bool {
 }
 
 func recommend[T any](id Identity, field Field, views Views[T], writable Writeability, opts Options, reduction func(T, T) bool) Recommendation[T] {
-	r := Recommendation[T]{State: Unknown, Reason: "Kein ausreichend belegter Wert.", Uncertainty: "Zugang, Quelle und Schema müssen nachgewiesen sein."}
+	r := Recommendation[T]{State: Unknown, Reason: "No sufficiently proven value.", Uncertainty: "Access, source and schema must be proven."}
 	if opts.Now.IsZero() || !id.Complete() {
-		r.Reason = "Zeitpunkt oder Zugangsidentität fehlt."
+		r.Reason = "Timestamp or access identity is missing."
 		return r
 	}
 	// A source in the wrong view is never promoted into independent evidence.
@@ -87,7 +87,7 @@ func recommend[T any](id Identity, field Field, views Views[T], writable Writeab
 		for _, v := range group.values {
 			// An explicit adverse state is not ignored in favour of another source.
 			if v.State != Known || !group.allowed[v.Provenance.Source] || !evidenceOK(v, id, opts) {
-				r.Reason = "Mindestens ein Beleg ist unbekannt, veraltet, nicht zugeordnet oder unzureichend verifiziert."
+				r.Reason = "At least one piece of evidence is unknown, stale, unmatched or insufficiently verified."
 				if v.State == Conflict {
 					r.State = Conflict
 				} else if v.State == Stale {
@@ -114,37 +114,37 @@ func recommend[T any](id Identity, field Field, views Views[T], writable Writeab
 	if field == FieldContext || field == FieldMaxInput || field == FieldMaxOutput {
 		n, ok := any(chosen.Value).(int64)
 		if !ok || n <= 0 {
-			r.Reason = "Ungültiges Tokenlimit."
+			r.Reason = "Invalid token limit."
 			return r
 		}
 	}
 	r.Value, r.HasValue, r.State, r.Evidence = chosen.Value, true, Known, chosen.Provenance
-	r.Reason = "Höchstpriorisierter eindeutig zugeordneter Beleg."
-	r.Uncertainty = "Die Quellenangabe belegt keine zusätzlichen Account-, Tarif- oder Protokollrechte."
+	r.Reason = "Highest-priority, unambiguously matched evidence."
+	r.Uncertainty = "The source does not prove additional account, plan or protocol rights."
 	if views.Local.State == Known {
 		if !ExactMatch(id, views.Local.Provenance.ModelIdentity) || views.Local.Provenance.Source != SourceLocal || (views.Local.Provenance.Scope != ScopeRoute && views.Local.Provenance.Scope != ScopeAccount) || views.Local.Provenance.Confidence != ConfidenceHigh || views.Local.Provenance.validate(opts.Now) != nil {
-			r.State, r.Reason = Unknown, "Lokaler Wert ist nicht verlässlich zugeordnet."
+			r.State, r.Reason = Unknown, "The local value is not reliably matched."
 			return r
 		}
 		if reduction != nil && reduction(views.Local.Value, chosen.Value) {
-			r.Warnings = append(r.Warnings, "Eine Reduktion kann bestehende Agent-Workflows beeinträchtigen.")
+			r.Warnings = append(r.Warnings, "A reduction can break existing agent workflows.")
 			// A gateway token limit above an official value is a conflict, not an
 			// instruction to overwrite it automatically.
 			if field == FieldContext || field == FieldMaxInput || field == FieldMaxOutput {
-				r.State, r.Reason = Conflict, "Gateway-Limit liegt über dem belegten Limit; Version und Implementierung prüfen."
+				r.State, r.Reason = Conflict, "The gateway limit is above the proven limit; check version and implementation."
 				return r
 			}
 		}
 	} else if (views.Local.State != Unknown && views.Local.State != "") || !opts.LocalAbsentVerified {
-		r.Reason = "Lokaler Override ist nicht sicher als fehlend oder bekannt nachgewiesen."
+		r.Reason = "The local override is not reliably proven missing or known."
 		return r
 	}
 	if opts.Locked {
-		r.Reason = "Manueller Override ist gesperrt."
+		r.Reason = "The manual override is locked."
 		return r
 	}
 	if !writable.Verified || !writable.Writable || writable.Field != field || writable.Channel != id.Channel || opts.CoreVersion == "" || writable.CoreVersion != opts.CoreVersion || writable.Method == "" {
-		r.Reason = "Schreibbarkeit für Feld, Channel und Core-Version ist nicht nachgewiesen."
+		r.Reason = "Writability for field, channel and core version is not proven."
 		return r
 	}
 	r.AutoApplicable = true
@@ -163,7 +163,7 @@ func RecommendLimit(m Metadata, field Field, opts Options) Recommendation[int64]
 	case FieldMaxOutput:
 		views = m.MaxOutputTokens
 	default:
-		return Recommendation[int64]{State: NotApplicable, Reason: "Kein unterstütztes Tokenlimit."}
+		return Recommendation[int64]{State: NotApplicable, Reason: "Unsupported token limit."}
 	}
 	return recommend(m.Identity, field, views, m.Writeability[field], opts, func(old, proposed int64) bool { return proposed < old })
 }
@@ -182,12 +182,12 @@ func RecommendCapability(m Metadata, field Field, opts Options) Recommendation[b
 	case FieldStructuredOutput:
 		views = m.StructuredOutput
 	default:
-		return Recommendation[bool]{State: NotApplicable, Reason: "Keine unterstützte Capability."}
+		return Recommendation[bool]{State: NotApplicable, Reason: "Unsupported capability."}
 	}
 	r := recommend(m.Identity, field, views, m.Writeability[field], opts, func(old, proposed bool) bool { return old && !proposed })
 	if field == FieldReasoning && r.HasValue && !r.Value && !opts.NegativeReasoningVerified {
 		r.AutoApplicable = false
-		r.Reason = "Explizite Negativdarstellung für Reasoning ist nicht nachgewiesen."
+		r.Reason = "An explicit negative representation for reasoning is not proven."
 	}
 	return r
 }
@@ -208,17 +208,17 @@ func RecommendList(m Metadata, field Field, opts Options) Recommendation[[]strin
 	case FieldEndpoints:
 		views = m.Endpoints
 	default:
-		return Recommendation[[]string]{State: NotApplicable, Reason: "Keine unterstützte Liste."}
+		return Recommendation[[]string]{State: NotApplicable, Reason: "Unsupported list."}
 	}
 	if !opts.SemanticMappingVerified {
-		return Recommendation[[]string]{State: Unknown, Reason: "Zuordnung zur Zielsemantik ist nicht nachgewiesen."}
+		return Recommendation[[]string]{State: Unknown, Reason: "The mapping to the target semantics is not proven."}
 	}
 	if field == FieldEffortLevels {
 		// Evaluate all supplied access evidence, including contradictory or stale
 		// entries, instead of accepting the first true value.
 		reasoning := recommend(m.Identity, FieldReasoning, Views[bool]{ProviderAccount: m.ReasoningSupported.ProviderAccount}, Writeability{}, Options{Now: opts.Now, LocalAbsentVerified: true}, nil)
 		if !reasoning.HasValue || reasoning.State != Known || !reasoning.Value {
-			return Recommendation[[]string]{State: Unknown, Reason: "Reasoning-Capability ist für diesen Zugang nicht explizit und widerspruchsfrei belegt."}
+			return Recommendation[[]string]{State: Unknown, Reason: "Reasoning capability is not proven explicitly and consistently for this access."}
 		}
 	}
 	r := recommend(m.Identity, field, views, m.Writeability[field], opts, nil)
@@ -228,7 +228,7 @@ func RecommendList(m Metadata, field Field, opts Options) Recommendation[[]strin
 	}
 	if field == FieldEffortLevels && r.HasValue && len(r.Value) == 0 {
 		r.AutoApplicable = false
-		r.Reason = "Leere Effort-Liste hat keine nachgewiesene Negativsemantik."
+		r.Reason = "An empty effort list has no proven negative semantics."
 	}
 	if field == FieldEffortLevels && m.EffortLevels.Local.State == Known && r.HasValue {
 		for _, old := range m.EffortLevels.Local.Value {
@@ -240,7 +240,7 @@ func RecommendList(m Metadata, field Field, opts Options) Recommendation[[]strin
 				}
 			}
 			if !found {
-				r.Warnings = append(r.Warnings, "Reduzierte Thinking-Level können bestehende Agent-Workflows beeinträchtigen.")
+				r.Warnings = append(r.Warnings, "Reduced thinking levels can break existing agent workflows.")
 				break
 			}
 		}

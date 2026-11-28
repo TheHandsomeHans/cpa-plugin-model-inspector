@@ -1,106 +1,117 @@
-| A18 | Teilweise | Registry-Refresh und automatischer Abgleich erzeugen keine Inference: Es gibt nur einen öffentlichen Katalogabruf ohne Credentials, höchstens alle 24 Stunden. Weitere Quellen wie Hersteller-APIs sind nicht angebunden. || A09 | Teilweise | Der automatische Abgleich führt nichts zusammen: Mehrere Erstanbieter mit derselben ID ergeben ambiguous ohne Auswahl, Präfix-, Suffix- und Drittanbieter-Treffer bleiben Vorschläge, getestet in `internal/matching`. Die Auflösung von Routing-Aliassen zum Upstream fehlt. || A08 | Teilweise | Context-, Input- und Output-Limit bleiben auch im automatischen Abgleich getrennt, fehlende Werte werden als unknown angezeigt. Reale lokale Defaults sind nicht angeschlossen. || A07 | Teilweise | Pro Modell zeigt die Detailansicht automatisch die models.dev-Werte des zugeordneten Erstanbieter-Eintrags mit Quelle, Abrufzeit, SHA-256 und Zuordnungsregel. Aufklappen per echtem Mausklick ist im Browser nachgewiesen. Die fünfsichtige Gegenüberstellung mit lokalen, Default- und Accountwerten fehlt weiterhin. |# Testbericht und Abnahmeabgleich
+# Test report and acceptance status
 
-Stand: 27. November 2026. Dieses Dokument unterscheidet Tests isolierter Bausteine, native ABI-Tests mit Testhost und einen Browser-Fixturetest von einem Test mit dem echten Core. Ein grüner Unit-Test ersetzt keinen solchen End-to-End-Nachweis.
+As of 28 November 2026. This report separates unit tests, native ABI tests with a test host, browser fixture tests, tests with a separate core, and use in the real installation. A green unit test does not replace an end-to-end check.
 
-## Ausgeführt
+## Executed
 
-- `go test -count=1 ./...` – bestanden auf Windows/amd64 mit Go 1.27.0. Enthält einen separaten nativen Windows-ABI-Test mit Testhost und synthetischen Callback-Daten.
-- `go test -race -count=1 ./...` – bestanden; `go vet ./...` – bestanden.
-- `INSPECTOR_LIVE_REFERENCE=1 go test -count=1 -run '^TestLiveReferenceCatalog$' -v ./internal/hostplugin` – bestanden; ein öffentlicher HTTPS-Abruf ohne Zugangsdaten, exakte Zuordnung von `anthropic` / `claude-opus-5-5` und Quellenangabe geprüft. Der Test ist opt-in und abhängig vom aktuellen externen Katalog.
-- `node internal/hostplugin/resource_test.js` – bestanden. Mit 505 synthetischen Modellen und simuliertem DOM betrug eine Messung 1,3 ms für initiales Anzeigen und 0,2 ms für eine Suche. Dies ist **keine** Browser- oder End-to-End-Lastmessung.
-- Echter eingebetteter Browser gegen kurzlebige lokale Testserver mit synthetischen Daten: Oberfläche gerendert, Inventar aus einem OAuth- und einem API-Key-Fixture angezeigt, Suche geprüft. Bei 507 synthetischen Modellen zeigte die UI zunächst 100 Einträge und filterte korrekt auf einen Treffer; einmalig gemessen waren 185 ms für Navigation und DOM-Bereitschaft sowie 16 ms für den Suchaufruf einschließlich Browserautomation. Das sind keine reproduzierbaren Benchmarks. Beide Testserver wurden regulär beendet. Beim Referenzabruf liefen zwei reguläre Klickversuche im Browserwerkzeug in einen Timeout; danach löste ein programmatischer DOM-Klick den Handler im echten Browser aus und zeigte die synthetischen Referenzwerte samt Quelle an. Maus-/Tastaturbedienung dieses Ablaufs bleibt damit offen; der normale Klick ist nicht als erfolgreich nachgewiesen. Kein echter Core und keine echten Zugangsdaten beteiligt.
-- `pwsh -NoProfile -File scripts/build.ps1 -OutputDirectory 'dist/core-test-optin'` – Tests und Windows-DLL-Build bestanden. Der erste Versuch schlug fehl, weil Testquellen und Caches unter `build/` von `go test ./...` erfasst wurden; `build/go.mod` grenzt sie nun als getrenntes Modul ab. Windows PowerShell 5.1 verweigerte die Skriptausführung durch die vorhandene Execution Policy; diese wurde nicht geändert oder umgangen. Der PowerShell-7-Lauf verwendet deren bestehende Richtlinie.
-- `pwsh -NoProfile -File scripts/test-isolated-core.ps1 -CoreExecutable <Core-EXE> -PluginDll <Test-DLL>` – fehlgeschlagen (Exit 1) wegen der unten beschriebenen API-Key-Klassifikation. Der aus der installierten EXE kopierte Test-Core wurde per SHA-256 als bytegleich zur laufenden Core-Binärdatei überprüft. Er wurde in getrennten Arbeitsverzeichnissen mit synthetischen OAuth-/API-Key-Fixtures getestet; alle Testprozesse beendeten sich regulär. Zunächst wurde die DLL wegen fehlender verpflichtender Metadaten nicht registriert. Nach Korrektur registrierte der Core sie erfolgreich: Plugin-Status authentifiziert HTTP 200 und unauthentifiziert HTTP 401. Das Plugin inventarisierte zwei getrennte synthetische Codex-OAuth-Konten mit 13 beziehungsweise 20 Registry-Modellen sowie eine OpenAI-kompatible Verbindung mit zwei Modellen. Für Letztere wurden `synthetic-alias` und `fixture/synthetic-alias` angezeigt, sie wurde jedoch als `unknown`, nicht als `api_key` klassifiziert; der Integrationstest schlägt deshalb weiter fehl. Ein optionales zukünftiges `auth_kind` wird durch Plugin-Unit-Tests einschließlich Konflikt- und `apikey`-Normalisierung abgedeckt, aber vom aktuellen Core nicht geliefert. Die produktive Instanz blieb unverändert.
-- Ein separat gebauter Test-Core auf dem öffentlichen Commit `38fe929502f19f7cce03c69c19aacddf30f1ef5e` wurde um die explizit per `include_auth_kind` angeforderte `auth_kind`-Auskunft erweitert. Host-Tests bestätigten, dass Antworten ohne Opt-in unverändert bleiben und Sammel- sowie Einzelabfragen mit Opt-in den Typ liefern; diese Tests und bestehende Callback-Tests liefen auch mit `-race` erfolgreich. `scripts/test-isolated-core.ps1` bestand: genau zwei OAuth- und eine API-Key-Verbindung wurden korrekt klassifiziert, die Modelllisten angezeigt, keine synthetischen Secrets ausgegeben und der Test-Core beendete sich regulär mit Exit 0. Die Test-Core-Änderung ist als [Patch](patches/cliproxyapi-auth-kind.patch) abgelegt und wurde nicht in der produktiven Installation angewendet. Der aktuelle installierte Core liefert das Feld weiterhin nicht; sein Test bleibt deshalb wie oben beschrieben rot.
-- **Automatischer models.dev-Abgleich (27. November 2026):**
-  - `go test -race -count=1 ./...` und `go vet ./...` bestanden. Neue Tests: `internal/matching` (exakt, Provider-Hinweis, mehrdeutig, Präfix/Suffix/Drittanbieter nur als Vorschlag, kein Case-Folding, Begrenzung) und `internal/hostplugin/matches_test.go` (24-Stunden-Cache mit gefälschter Uhr, kein zweiter Download, Force-Reload, `stale` bei Fehler mit erneutem Versuch, manuelle Abfrage nutzt den Cache, `/matches` ohne und mit Katalog, keine Secrets in der Antwort).
-  - `node internal/hostplugin/resource_test.js` bestanden, einschließlich Abzeichen, Filter, begrenztem Polling (höchstens 20 Abfragen), Umgang mit 409/502 und Force-Reload.
-  - Opt-in-Live-Test bestanden: Alle 12 Erstanbieter-IDs existieren im aktuellen Katalog, `claude`/`claude-opus-5-5` ergibt einen exakten Treffer bei `anthropic`.
-  - Eingebauter Browser gegen den Fixture-Server: Inventar-, Referenz- und Abgleichsrouten liefen durch den echten Plugin-Code, mit synthetischen Host-Daten und dem synthetischen Katalog. Automatischer Katalogabruf, Zeilen per echtem Mausklick aufklappen, Match-Filter und Katalog neu laden funktionierten. Keine Konsolenfehler.
-  - Build `dist/match-v1` und `scripts/test-isolated-core.ps1` mit dem Opt-in-Test-Core bestanden (Exit 0). `/matches` ist über den echten Core-Router unauthentifiziert abgelehnt und authentifiziert 200. Ohne Katalog sind alle 22 Paare `not_found`, und die Antwort enthält keine synthetischen Secrets. Der Abgleich gegen den echten Katalog wurde im Core nicht ausgeführt, weil der Test-Core keine Internetverbindung herstellen soll.
-- **Geprüfter Schreibweg (27. November 2026):**
-  - `go test -race -count=1 ./...` und `go vet ./...` bestanden.
-  - Neue Tests in `internal/configpatch`:
-    - Nur gewählte Pfade ändern sich, Keys und unbekannte Felder bleiben unverändert.
-    - Abgelehnt werden: Ziele, die durch Groß-/Kleinschreibung kollidieren, doppelte Modelle, OAuth-Alias-Vorrang, ungültige Werte und Felder.
-    - Ein zweiter Lauf ist idempotent, Undo stellt exakt wieder her, Vorbedingungen und Größenlimits greifen.
-    - Die Gegenprüfung erkennt Änderungen an Keys, Modellen und nicht gewählten Feldern.
-    - Vorschlagsregeln: missing/differs/equal/unavailable, Allowlists für Modalitäten und Level, keine Umrechnung von Budgets.
-  - `internal/hostplugin/plan_test.go`: Vorschläge nur aus dem eigenen Katalog bei exaktem Treffer. Sie enthalten keine Keys, auch Fehlerantworten nicht. Große Ganzzahlen bleiben im Kandidaten-String exakt.
-  - `node internal/hostplugin/resource_test.js` bestanden:
-    - Meta-Sync-Sperre, auch wenn die Plugin-Liste nicht lesbar ist.
-    - Die Vorschau schreibt nichts.
-    - `If-Match` und ein bytegenauer Kandidat werden gesendet, danach wird gegengelesen.
-    - Undo mit Vorbedingung; ein 412 bricht ab.
-    - Zwei Abschnitte mit verkettetem ETag; abweichende Vorschau-ETags brechen ab.
-    - Die Sammelvormerkung über beide Abschnittsarten funktioniert, und kein Key erscheint im DOM.
-  - **Eingebauter Browser gegen den Fixture-Server** (echter Plugin-Code, simulierte Config-API mit ETag/412), alles per echten Klicks:
-    - Prüfen, vormerken (fehlende Werte vorausgewählt, abweichender Anzeigename nur per Opt-in), Vorschau.
-    - Simulierte fremde Änderung → „nicht geschrieben“.
-    - Erneute Vorschau und Übernehmen von 9 Werten in zwei Abschnitten, alle „read back“.
-    - Undo per Vorschau und Übernehmen.
-    - Dabei wurde ein Fehler gefunden und behoben: Der zweite Abschnitt scheiterte mit dem alten, dateiweiten ETag.
-  - **Isolierter Test-Core** (`dist/apply-v1`, `scripts/test-isolated-core.ps1`, Exit 0):
-    - Abschnitt lesen → `/plan` → `PUT` mit `If-Match` → 200, Gegenlesen.
-    - Die zweite Gruppe und beide synthetischen Keys bleiben unverändert, der ETag ändert sich.
-    - Ein veralteter ETag ergibt 412.
-    - Laufzeitwirkung: `inputTokenLimit` 123456 in `/v1beta/models`.
-    - Undo: Der Abschnitt ist danach gleich dem Original.
-    - OAuth: `oauth.settings.codex` neu angelegt, Laufzeitwirkung 777777 sichtbar, Undo ergibt leere Settings.
-    - Belegt: Kommentare in der ersetzten Liste gehen verloren.
-    - Nicht gegen die produktive Instanz ausgeführt.
-- **Kopie der installierten Core-EXE (27. November 2026):** `scripts/test-isolated-core.ps1 -CoreExecutable C:\EasyCLIProxyAPI\cpa-core\cli-proxy-api.exe -PluginDll dist/apply-v1/model-inspector-v0.1.0.dll -AllowUnknownApiKeyKind` bestanden (Exit 0).
-  - Das Skript kopiert die EXE in ein eigenes Verzeichnis unter `build/` und startet die Kopie mit synthetischer Config. Die laufende Instanz und ihre Dateien wurden nur gelesen.
-  - Erwartete Warnung: Ohne `auth_kind`-Patch meldet dieser Core die API-Key-Verbindungen als `unknown`.
-  - Schreibweg vollständig bestanden: Schreiben, Gegenlesen, Keys und zweite Gruppe unverändert, 412, Laufzeitwirkung über `/v1beta/models`, Undo, jeweils für API-Key und OAuth.
-  - Release-Paket `dist/release/model-inspector-v0.1.0-windows-amd64.zip`: DLL, `SHA256SUMS.txt`, `INSTALL.md`, `LICENSE`, `THIRD_PARTY_NOTICES.md`. Die Prüfsumme der DLL wurde beim Packen verifiziert.
-  - Installation in die produktive Instanz: nicht durchgeführt (Entscheidung des Nutzers, Anleitung in [INSTALL.md](INSTALL.md)).
-- **Eigener Plugin-Store (27. November 2026):** `scripts/test-store-install.ps1` bestanden.
-  - Der Store-Client des Cores (`sdk/pluginstore`, Quellstand 38fe929, Install-Typ `github-release`) lief offline gegen das Release-Paket; GitHub wurde durch lokale Antworten ersetzt.
-  - Ablauf: Registry gelesen und validiert, `releases/latest` abgefragt, ZIP und `checksums.txt` geladen, Prüfsumme geprüft, DLL als `plugins/windows/amd64/model-inspector-v0.1.0.dll` abgelegt. Die DLL ist bytegleich mit dem Build.
-  - Privater Abruf mit Token über die dokumentierten `store-auth`-Regeln: alle Requests mit `Authorization`, Assets über die API-URL.
-  - Abgelehnt: fehlendes Token und manipulierte Prüfsumme.
-  - Die neue DLL mit der echten Repo-URL bestand außerdem den Test mit der Kopie des installierten Cores.
-  - Der echte Abruf von GitHub und die Store-Oberfläche der Desktop-GUI sind nicht geprüft.
-- **0.1.1, Web-Oberfläche (28. November 2026):**
-  - Befund in der produktiven Web-Oberfläche: Die Plugin-Seite wurde wegen `frame-ancestors 'none'` nicht eingebettet. Die Web-Oberfläche gibt eingebetteten Plugins keinen Key weiter, sie speichert ihn verschleiert (`enc::v2::`).
-  - JS-Tests bestanden: Eingabefeld bei fehlendem oder verschleiertem Key, eingegebener Key als `Authorization`, Feld danach geleert, nach 401 verworfen und nicht wiederverwendet, kein Key im DOM-Text.
-  - Eingebauter Browser: Fixture-Seite mit gleichursprünglichem iframe ohne gespeicherten Key. Die Seite wird angezeigt; nach Eingabe des synthetischen Keys und Enter laden Inventar, Katalog und Abgleich.
-  - Store-Test und Test mit der Kopie des installierten Cores für 0.1.1 bestanden.
-- Seit 27. November 2026 ist das Projekt ein Git-Repository. Davor gab es im Projektwurzelverzeichnis kein Git-Repository und daher kein `git diff --check`. Für den separaten Core-Quellbaum war `git diff --check` erfolgreich. Die CI-Konfiguration wurde nicht auf einem CI-Server ausgeführt.
+### Baseline (26–27 November 2026)
+- `go test -count=1 ./...`, `go test -race -count=1 ./...`, `go vet ./...`: passed on Windows/amd64 with Go 1.27.0. This includes a native Windows ABI test with a test host and synthetic callback data.
+- Opt-in live test `TestLiveReferenceCatalog`: passed. One public HTTPS request without credentials; all 12 first-party IDs exist in the catalog, and `claude`/`claude-opus-5-5` matches `anthropic` exactly.
+- Builds with `scripts/build.ps1` passed. `build/go.mod` keeps the core checkout and caches out of `go test ./...`. Windows PowerShell 5.1 refused to run scripts under the existing execution policy; that policy was neither changed nor bypassed, and PowerShell 7 was used.
+- **Copy of the installed core** (8.1.4, modified): the copy was verified byte-identical by SHA-256.
+  - At first the DLL did not register because a required metadata field was missing; after the fix it registered. Status route: 200 authenticated, 401 unauthenticated.
+  - Inventory: two synthetic Codex OAuth accounts (13 and 20 models) and one OpenAI-compatible connection. That core reports the latter as `unknown` instead of `api_key`, so the script needs `-AllowUnknownApiKeyKind`.
+- **Test core with the `auth_kind` opt-in patch** (public commit `38fe929`): host tests, also with `-race`, show that responses without the opt-in are unchanged. `scripts/test-isolated-core.ps1` passed with Exit 0: two OAuth connections and one API-key connection classified correctly, no synthetic secrets in the output.
+- **models.dev matching:**
+  - Go tests cover `internal/matching` (exact, provider hint, ambiguous; prefix, suffix and third party only as suggestions; bounds) and `matches_test.go` (24-hour cache with a fake clock, no second download, forced reload, `stale` after an error, no secrets).
+  - The isolated core passed: `/matches` returns 401 unauthenticated and 200 authenticated through the real core router.
+- **Write path:**
+  - `internal/configpatch` tests:
+    - Only the chosen paths change; keys and unknown fields stay untouched.
+    - Rejected: case collisions, duplicate models, OAuth alias precedence, invalid values and fields.
+    - A second run is idempotent, undo restores exactly, and preconditions and size limits hold.
+    - The semantic check detects changes to keys, models and fields not chosen.
+  - `plan_test.go`: proposals come only from the plugin's own catalog on an exact match. No keys appear, not even in error responses. Large integers stay exact in the candidate string.
+  - Browser fixture with real clicks: queue, preview, simulated foreign change → "not written", apply of 9 values in two sections, undo. This test found and fixed a bug: the second section failed with the old file-wide ETag.
+  - **Isolated test core** (Exit 0):
+    - Read → `/plan` → `PUT` with `If-Match` → 200 → read-back. The other group and the synthetic keys stay unchanged.
+    - A stale ETag gives 412.
+    - Runtime effect: `inputTokenLimit` 123456 in `/v1beta/models`; undo restores the original.
+    - OAuth: `oauth.settings.codex` was created, its runtime effect (777777) was visible, and undo left empty settings.
+    - Comments in the replaced list are lost, as verified.
+  - The same write tests passed against a **copy of the installed core executable** (Exit 0), for API key and OAuth.
+- **Own plugin store** (`scripts/test-store-install.ps1`): the core's store client ran offline against the release package.
+  - Covered: registry, `releases/latest`, ZIP plus `checksums.txt`, checksum check, and `plugins/windows/amd64/model-inspector-v<version>.dll` byte-identical to the build.
+  - Private access with a token through the documented `store-auth` rules works.
+  - A missing token and a tampered checksum are rejected.
+- **Real installation** (by the user): store install of 0.1.0 worked, and the page ran in the desktop app.
+  - 0.1.1 fixed framing in the web UI (`frame-ancestors 'self'`) and added the key box.
+  - The desktop app's own update check reports 404 for the private repository, because it does not use `store-auth`.
 
-## Abnahmekriterien A01–A20
+### 0.2.0 (28 November 2026)
+- **Matching with letter case folded:**
+  - The same ID up to letter case at exactly one first party is a match with the rule `exact_case_insensitive`. At several first parties it is ambiguous; third parties are not considered.
+  - Tests are in `internal/matching`. The reference lookup uses the catalog ID with its correct letter case.
+- **`/plan` propose** now also returns:
+  - `upstream`/`alias` of a provider alias,
+  - `match_id` (the ID matched against models.dev),
+  - the full `reference_values`.
 
-| ID | Stand | Evidenz / verbleibende Lücke |
+  A provider alias is matched by its upstream name; an explicit `match_id` wins (`TestPlanProposeMatchesUpstreamNameOfAlias`).
+- `node internal/hostplugin/resource_test.js` passed, with new checks:
+  - Picker: one entry per provider and model, prev/next, filters; the credentials list kept its filters.
+  - Three cards. The core card comes from `routing/model-definitions/<channel>`, cached per page load.
+  - Global alias from `oauth.model-alias`: badge, `match_id` = upstream name, core default shown in the Current card. OAuth offers only the context field.
+  - Editing: the change is queued, the old value appears struck through (`del.old`), and revert unqueues it. An invalid number is refused. Setting the configured value again unqueues; an empty field queues a removal. "Use vendor value" and the modality checkboxes queue with preconditions.
+  - Preview, Meta Sync block, `If-Match`, read-back, undo and two sections with chained ETags work as before.
+  - Import:
+    - The summary appears before any write, and the backup download contains the current config.
+    - Then `PUT config.yaml` with `If-Match`, `Content-Type: application/yaml` and the exact file text, and the page reloads.
+    - 412 and 422 (with the core message) are reported.
+    - Empty, too large and non-YAML files are refused.
+    - Without download support, the import stops until the backup option is unticked.
+    - No config secret appears in the DOM.
+- **Built-in browser against the fixture server** (real plugin code; simulated config API with `config.yaml`, `oauth/model-alias` and `model-definitions`), with real clicks:
+  - Picking a global alias showed the badge "global alias oauth.model-alias/claude: chat-mini → my-alias", vendor values of the upstream name, and the core default 150000.
+  - A typed context length showed the old value struck through in red and a revert button. The preview showed `oauth.settings.claude[name=my-alias]`; apply ended with "Saved and read back".
+  - The import summary named the added section. The replace ran without the backup download (ticked off in the test, to avoid writing a file to the user's Downloads) and ended with "Config replaced".
+  - The page was set as a file through the browser's file API, because the file dialog cannot be automated.
+  - The sticky toolbar covered content on small screens, so it was removed.
+- Final visual pass: light/dark and 375 px width without horizontal page scroll (the file input wrapped only after a CSS fix); the next card peeks at the edge of the strip.
+- Build `dist/build-0.2.0` (DLL SHA-256 `589df04f8056aa5bb7dcb7fbbc67cecabfe3f6118996bf1872094b421d4d3f03`), package `dist/release-0.2.0` (ZIP SHA-256 `e605023a3a8459d8dcb09f4955f95ea07e170ae743098cc82bf673224f90cc8b`), and `scripts/test-store-install.ps1`: passed. `go test -race`, `go vet`, gofmt and JS tests: passed.
+- `scripts/test-isolated-core.ps1` (Exit 0) passed on both the copy of the installed core (`-AllowUnknownApiKeyKind`) and the opt-in test core. It now also covers config export/import:
+  - Export returns 200 with an ETag.
+  - Invalid YAML is rejected with 400, and a stale ETag with 412. A rejected import leaves the file unchanged (same ETag).
+  - Re-importing the export returns 200 and leaves the API-key section unchanged.
+  - The script now installs the DLL under its own file name.
+- Core source v8.1.8 confirms the following:
+  - `oauth.settings` entries match the exposed model ID, so `name=<alias>` works for global aliases.
+  - The store writes versioned DLL names, and the host deletes older versions after loading the newest.
+  - Registration with schema 10 is accepted (the host supports up to 11).
+
+  See [docs/plugin-conformance.md](docs/plugin-conformance.md).
+
+## Acceptance criteria A01–A20
+
+| ID | Status | Evidence / remaining gap |
 |---|---|---|
-| A01 | Teilweise | DLL lädt und registriert sich im separat gestarteten Core-Abbild; geschützte API ist erreichbar. Ein echter EasyCLIProxyAPI-WebView-Test fehlt. |
-| A02 | Offen | Im erweiterten Test-Core werden zwei OAuth-Credentials und eine API-Key-Verbindung korrekt klassifiziert; der unveränderte installierte Core meldet die Letztere weiterhin als `unknown`. Vollständige Provider/Channels und deaktivierte Gruppen sind nicht nachgewiesen. |
-| A03 | Teilweise | Zwei synthetische Codex-OAuth-Fixtures erscheinen im getrennten Core mit 13 beziehungsweise 20 Modellen und separaten Pseudonymen. Echte Tarif-/Account-Entitlements und Live-OAuth sind nicht nachgewiesen; Pseudonyme gelten nur für eine Plugin-Lebensdauer. |
-| A04 | Teilweise | Im isolierten Core erscheinen `synthetic-alias` und `fixture/synthetic-alias` getrennt. Die Auflösung zum Upstream und mehrerer Routingziele fehlt. |
-| A05 | Teilweise | Transport-Fixture prüft konfigurierte Header und Proxy; Nous-Live-Discovery und Anbindung des Transports ans Plugin fehlen. |
-| A06 | Teilweise | Transporttests prüfen HTML, 401, 403, 429, 5xx, ungültiges JSON und Abbruch; kein voll integrierter Mehrproviderlauf. |
-| A07 | Teilweise | Pro Modell zeigt die Detailansicht automatisch die models.dev-Werte des zugeordneten Erstanbieter-Eintrags mit Quelle, Abrufzeit, SHA-256 und Zuordnungsregel. Aufklappen per echtem Mausklick ist im Browser nachgewiesen. Die fünfsichtige Gegenüberstellung mit lokalen, Default- und Accountwerten fehlt weiterhin. |
-| A08 | Teilweise | Context-, Input- und Output-Limit bleiben auch im automatischen Abgleich getrennt, fehlende Werte werden als unknown angezeigt. Reale lokale Defaults sind nicht angeschlossen. |
-| A09 | Teilweise | Der automatische Abgleich führt nichts zusammen: Mehrere Erstanbieter mit derselben ID ergeben ambiguous ohne Auswahl, Präfix-, Suffix- und Drittanbieter-Treffer bleiben Vorschläge, getestet in `internal/matching`. Die Auflösung von Routing-Aliassen zum Upstream fehlt. |
-| A10 | Erfüllt im Test-Core | OpenAI-kompatibles `max-context-length` wird nach Vorschau und Bestätigung mit `If-Match` geschrieben, gegengelesen und nach dem Reload in `/v1beta/models` als wirksam beobachtet. In der produktiven Installation nicht ausgeführt. Dort prüft die Seite nur gespeicherte Werte. |
-| A11 | Erfüllt im Test-Core | `oauth.settings.<channel>` `max-context-length` wird geschrieben, gegengelesen und als wirksam beobachtet. Andere OAuth-Felder bietet das Core-Schema nicht an. Das Output-Limit ist mit Begründung read-only. |
-| A12 | Erfüllt | Vorschläge und Vorschau schreiben nichts. Übernommen werden nur ausgewählte, zulässige Felder. Die semantische Gegenprüfung lehnt jede andere Änderung ab (Go- und JS-Tests, Klicktest). |
-| A13 | Teilweise | Konfliktprüfung (412), semantischer Diff, Validierung und Undo sind automatisiert getestet, auch im Test-Core. Ein bytegenaues Backup gibt es über die API nicht. Angeboten wird der Download der projizierten `config.yaml`-Sicht. `internal/safepatch` ist überholt. |
-| A14 | Teilweise | Tests prüfen Secret-Sentinel, erlaubte Callback-Felder und statische Ressource; kein vollständiger Live-Nachweis sämtlicher Datenpfade. Freie Modell-/Providernamen können selbst vertrauliche Informationen enthalten. |
-| A15 | Teilweise | CSP, Text-Rendering, Redirect- und SSRF-Grenzen sind isoliert getestet; die Statusroute lieferte im Test-Core unauthentifiziert 401 und authentifiziert 200. CSRF und realer Desktop-WebView sind nicht end-to-end nachgewiesen. |
-| A16 | Teilweise | Ein wiederholtes Apply gleicher Werte ergibt einen leeren Diff (getestet, wird auch zum Gegenlesen genutzt). Abweichende manuelle Werte werden nur per Opt-in überschrieben. Es gibt keine Persistenz des Verlaufs und keine expliziten Locks. |
-| A17 | Teilweise | 507 synthetische Modellnamen im Browser angezeigt und durchsuchbar; grobe Einzelmessung oben. Kein Lasttest mit 500 realen, getrennten Modellzugängen oder echtem Core. |
-| A18 | Teilweise | Registry-Refresh und automatischer Abgleich erzeugen keine Inference: Es gibt nur einen öffentlichen Katalogabruf ohne Credentials, höchstens alle 24 Stunden. Weitere Quellen wie Hersteller-APIs sind nicht angebunden. |
-| A19 | Teilweise | Windows-DLL, ZIP-Paket mit Prüfsummen sowie eine Install-, Uninstall- und Rückweg-Anleitung ([INSTALL.md](INSTALL.md)) liegen vor. Laden und Schreibweg sind auch mit einer Kopie der installierten Core-EXE nachgewiesen. Ein Store-kompatibles Paket und ein Installationstest in der Desktop-GUI fehlen. |
-| A20 | Teilweise | `RECON.md` dokumentiert bekannte Grenzen des untersuchten Core-Stands; nicht jeder installierte Channel ist individuell live verifiziert. |
+| A01 | Met | Loaded via the store in the real installation and usable in the desktop app and the web UI (user reports). |
+| A02 | Partial | The test core with the patch classifies OAuth and API key correctly; the installed core reports API key as `unknown`. Disabled groups are not verified. |
+| A03 | Partial | Separate OAuth accounts with their own pseudonyms are verified with synthetic data. Real plan entitlements are not verified. |
+| A04 | Partial | Global OAuth aliases (`oauth.model-alias`) and provider aliases are detected and resolved to the upstream name (JS tests, browser fixture). Several routing targets (round-robin pool) are shown but not matched. |
+| A05 | Partial | The transport fixture checks configured headers and proxy. Live provider discovery is not connected. |
+| A06 | Partial | Transport tests cover HTML, 401, 403, 429, 5xx, invalid JSON and cancellation. No integrated multi-provider run. |
+| A07 | Partial | Side-by-side comparison of current config, vendor (models.dev) and core catalog per model. Account values and live provider values are not connected. |
+| A08 | Partial | Context, input and output limits stay separate. The core catalog supplies the default the core applies. |
+| A09 | Partial | Nothing is merged automatically. Case-insensitive matching counts only for exactly one first party, and aliases are matched by upstream name. |
+| A10 | Met on test core | OpenAI-compatible `max-context-length` is written with `If-Match`, read back, and seen in effect in `/v1beta/models`. In the real installation, the page verifies stored values only. |
+| A11 | Met on test core | `oauth.settings.<channel>` `max-context-length` is written, read back and seen in effect. The output limit is read-only with its reason. |
+| A12 | Met | Preview writes nothing, only chosen fields are written, and the semantic check rejects anything else (Go and JS tests, click test). |
+| A13 | Partial | 412 check, semantic diff, validation and undo are tested. Full config export and an import with `If-Match` are available; the API offers no byte-exact backup. |
+| A14 | Partial | Tests use secret sentinels for config sections, imports and keys. Freely chosen model or provider names can themselves contain confidential information. |
+| A15 | Partial | CSP, text-only rendering, redirect and SSRF limits are tested. Framing is allowed for the resource only. CSRF in the real webview is not verified end to end. |
+| A16 | Partial | Applying the same values again gives an empty diff. Differing values are changed only by an explicit edit. The history is not persisted. |
+| A17 | Partial | 505 synthetic models in the picker, searchable (simulated DOM). No load test with 500 real connections. |
+| A18 | Partial | No inference. One public catalog download per 24 hours plus local core endpoints. |
+| A19 | Met | Store package, checksums, store install test and install/rollback guide; installed by the user through the store. |
+| A20 | Partial | `RECON.md` and `docs/plugin-conformance.md` document the limits; not every channel is verified live. |
 
-## Sicherheitsstatus
+## Security status
 
-Das Plugin schreibt die Konfiguration nie selbst. Schreiben kann nur die authentifizierte Plugin-Seite über die Core-Config-API, nach Vorschau und Bestätigung und mit `If-Match`. Solange Model Meta Sync aktiv ist und überschreibt oder sein Zustand nicht prüfbar ist, ist das Schreiben gesperrt. Keine Aussage dieses Berichts autorisiert die Installation in oder Veränderung der produktiven Core-Instanz. Ein ausreichend isolierter Test-Core mit eigener Konfiguration und synthetischen Credentials ist für weitere Integrationstests erforderlich.
+The plugin never writes the config itself. Only the authenticated plugin page can write: through the core config API, after a preview and confirmation, with `If-Match`. Writing is blocked while Model Meta Sync is active and overwrites, or while its state cannot be checked. Config text and keys never reach the DOM. Nothing in this report authorizes changes to the production core instance by development tooling; integration tests run against a separate test core with synthetic credentials.
 
-## Übergabe / verbleibende Arbeit
+## Handover notes
 
-- Laufenden EasyCLIProxyAPI-/Core-Prozess niemals beenden, neu starten oder seine Konfiguration und Plugins verändern. Testprozesse nur wie in `scripts/test-isolated-core.ps1` getrennt starten und regulär selbst auslaufen lassen.
-- Der [Opt-in-Test-Core-Patch](patches/cliproxyapi-auth-kind.patch) ist nicht im installierten Core enthalten. Der unveränderte Core zeigt die synthetische API-Key-Verbindung weiterhin als `unknown`; deshalb scheitert der vollständige Integrationstest dort bewusst mit Exit 1. Der isoliert erweiterte Referenz-Core besteht denselben Test. `AuthKind()` bleibt eine Core-Klassifikation und kann bei widersprüchlichen Metadaten irreführend sein.
-- Vollständiges Inventar, echte Account-/Routingauflösung und fünfsichtiger Vergleich fehlen weiterhin. Sicheren Apply/Backup/Rollback nicht einschalten, bevor Writer-Koordination, private Windows-ACLs, Revisionsbindung und effektiver Reload nachgewiesen sind; die konkreten Blocker stehen in `RECON.md`.
-- Aktuelles Test-DLL-Artefakt: `dist/core-test-optin/model-inspector-v0.1.0.dll`. Test-Core: `build/core-build-control/cli-proxy-api-optin.exe`; Checkout `build/isolated-core-source` ist absichtlich geändert. `build/go.mod` grenzt die dortigen Quell- und Cachedateien von `go test ./...` ab und muss erhalten bleiben, solange diese Artefakte vorhanden sind. Der vor Opt-in erzeugte Patch `patches/cliproxyapi-auth-kind.pre-optin.patch` ist historisch und nicht verwenden.
+- Never stop, restart or modify the running EasyCLIProxyAPI/core process, its config or its plugins from development tooling. Start test processes only as `scripts/test-isolated-core.ps1` does.
+- The [opt-in test-core patch](patches/cliproxyapi-auth-kind.patch) is not part of the installed core. `patches/cliproxyapi-auth-kind.pre-optin.patch` is historical; do not use it.
+- `build/isolated-core-source` is deliberately modified. `build/go.mod` must stay as long as the artifacts under `build/` exist.

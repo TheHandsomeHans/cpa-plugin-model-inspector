@@ -1,54 +1,58 @@
 # CPA Model Inspector
 
-Natives Go-Plugin (CLIProxyAPI C-ABI 1, `c-shared` DLL) für EasyCLIProxyAPI. Ziel: Modelle aus allen API-Key- und OAuth-Verbindungen inventarisieren, mit Herstellerdaten (models.dev, Hersteller-APIs, Model Cards) abgleichen und korrekte Metadaten sicher in die Core-Konfiguration einpflegen.
+Native Go plugin (CLIProxyAPI C ABI 1, `c-shared` DLL) for EasyCLIProxyAPI. Goal: inventory the models of all API-key and OAuth connections, compare them with vendor data (models.dev, vendor APIs, model cards) and the core's own catalog, and write correct metadata safely into the core config.
 
-Antworten und Doku auf Deutsch. Code, Bezeichner und Commit-Messages auf Englisch.
+**Language:** talk to the user in German. Everything in the repository (code, identifiers, comments, docs, commit messages, UI text) is English.
 
-## Harte Regeln
+## Hard rules
 
-- **Die produktive EasyCLIProxyAPI-/Core-Instanz niemals anfassen**: keine Prozesse beenden oder neu starten, keine Konfiguration, Auth-Dateien oder Plugins dort ändern, die DLL dort nicht laden. Integrationstests nur über `scripts/test-isolated-core.ps1` mit synthetischen Credentials.
-- `managementkey.txt` und sonstige Schlüssel/Tokens nie lesen, ausgeben oder committen. Keine Secrets in Logs, UI, Cache, Tests oder Fixtures.
-- Keine Inference-/kostenpflichtigen LLM-Aufrufe im regulären Plugin-Betrieb.
-- Keine erfundenen Endpunkte oder Modellwerte. Unbekannte Werte bleiben `unknown`, Quellen (Provenienz) werden immer mitgeführt.
-- Config-Änderungen laufen ausschließlich über die Core-Config-API mit `If-Match`, nach Vorschau und Bestätigung im Browser. Das Plugin selbst liest und schreibt die Config nie direkt (kein Dateizugriff). Logik in `internal/configpatch`, Abläufe und Grenzen in `RECON.md` und `ARCHITECTURE.md`.
-- Config-Abschnitte enthalten API-Keys im Klartext: nie loggen, speichern oder in UI-Text ausgeben. Im Browser nur als Rohtext weiterreichen (kein `JSON.parse` vor dem Zurückschreiben).
-- Native Plugins laufen im Core-Prozess: keine Panics über die ABI-Grenze, keine unkontrollierten Goroutines, sauberer Shutdown.
+- **Never touch the production EasyCLIProxyAPI/core instance**: do not stop or restart processes, do not change configuration, auth files or plugins there, do not load the DLL there. Integration tests only through `scripts/test-isolated-core.ps1` with synthetic credentials.
+- Never read, print or commit `managementkey.txt` or any other keys/tokens. No secrets in logs, UI, cache, tests or fixtures.
+- No inference or paid LLM calls in regular plugin operation.
+- No invented endpoints or model values. Unknown values stay `unknown`; provenance is always carried along.
+- Config changes go exclusively through the core config API with `If-Match`, after a preview and confirmation in the browser. The plugin itself never reads or writes the config (no file access). Logic in `internal/configpatch`; flows and limits in `RECON.md` and `ARCHITECTURE.md`.
+- Config sections contain API keys in plain text: never log, store or render them as UI text. In the browser, pass them through as raw text only (no `JSON.parse` before writing back).
+- Native plugins run inside the core process: no panics across the ABI boundary, no uncontrolled goroutines, clean shutdown.
+- Plugin rules: follow the official docs at help.router-for.me (plugin development, management API, host callbacks); conformance is tracked in `docs/plugin-conformance.md`.
 
-## Struktur
+## Layout
 
-- `cmd/model-inspector/` – C-ABI-Einstieg (`main.go`), Windows-ABI-Tests
-- `internal/hostplugin/` – Plugin-Logik, Management-Routen, eingebettete UI (`resource.html/js/css`), models.dev-Abruf (`reference.go`)
-- `internal/catalog/` – normalisiertes Metadatenmodell mit Provenienz, Vergleich/Empfehlung
-- `internal/reference/` – Parser für models.dev-Katalog
-- `internal/transport/` – begrenzter, SSRF-sicherer HTTP-Abruf (Header/Proxy)
-- `internal/matching/` – Zuordnung Inventar → models.dev (exakte Erstanbieter-ID, sonst Vorschläge)
-- `internal/configpatch/` – Vorschläge, Kandidaten und semantische Gegenprüfung für Config-Abschnitte
-- `internal/safepatch/` – älteres fail-closed Gerüst, durch den Core-eigenen `If-Match`-Weg überholt, ungenutzt
-- `patches/` – optionaler Test-Core-Patch (`auth_kind`); `*.pre-optin.patch` ist historisch, nicht verwenden
-- `build/` (gitignored, ~4 GB) – isolierter Core-Checkout, Test-Core-EXE, Caches. `build/go.mod` muss erhalten bleiben, sonst erfasst `go test ./...` diese Dateien.
+- `cmd/model-inspector/` – C ABI entry (`main.go`), Windows ABI tests
+- `internal/hostplugin/` – plugin logic, management routes, embedded UI (`resource.html/js/css`), models.dev download (`reference.go`)
+- `internal/catalog/` – normalized metadata model with provenance, comparison/recommendation
+- `internal/reference/` – models.dev catalog parser
+- `internal/transport/` – bounded, SSRF-safe HTTP fetch (headers/proxy)
+- `internal/matching/` – inventory → models.dev (exact first-party ID, case-insensitive fallback, otherwise suggestions)
+- `internal/configpatch/` – proposals, candidates and semantic check for config sections
+- `internal/safepatch/` – older fail-closed framework, superseded by the core's own `If-Match` path, unused
+- `patches/` – optional test-core patch (`auth_kind`); `*.pre-optin.patch` is historical, do not use
+- `docs/` – requirements, plugin development notes, conformance checklist
+- `build/` (gitignored, ~4 GB) – isolated core checkout, test core executable, caches. `build/go.mod` must stay, otherwise `go test ./...` picks these files up.
 
-## Befehle
+## Commands
 
 ```powershell
 go test -count=1 ./...
 go test -race -count=1 ./...
 go vet ./...
 node internal/hostplugin/resource_test.js
-pwsh -NoProfile -File scripts/build.ps1 -OutputDirectory 'dist/<neuer-ordner>'   # Tests + DLL; überschreibt keine vorhandenen Ausgaben
+pwsh -NoProfile -File scripts/build.ps1 -OutputDirectory 'dist/<new-folder>'   # tests + DLL; never overwrites existing output
 ```
 
-Live-Test gegen models.dev nur auf Wunsch: `$env:INSPECTOR_LIVE_REFERENCE='1'` + `go test -count=1 -run '^TestLiveReferenceCatalog$' ./internal/hostplugin`.
+Live test against models.dev only on request: `$env:INSPECTOR_LIVE_REFERENCE='1'` + `go test -count=1 -run '^TestLiveReferenceCatalog$' ./internal/hostplugin`.
 
-Die DLL muss `model-inspector-v<version>.dll` heißen (der Core leitet daraus die Plugin-ID ab).
+Visual check with synthetic data: `INSPECTOR_VISUAL_INFO=<new file>` + `go test -count=1 -run '^TestVisualFixture$' ./internal/hostplugin`; the URL lands in that file, `/fixture-done` stops it.
 
-Release (eigener Store, privates Repo `TheHandsomeHans/cpa-plugin-model-inspector`):
+The DLL must be named `model-inspector-v<version>.dll` (the core derives the plugin ID from it; the store writes the same name).
+
+Release (own store, repository `TheHandsomeHans/cpa-plugin-model-inspector`):
 1. `scripts/build.ps1`
-2. `scripts/package.ps1`: Store-Format `model-inspector_<version>_windows_amd64.zip` und `checksums.txt`.
-3. `scripts/test-store-install.ps1`: offline mit dem Store-Client des Cores.
-4. `gh release create v<version>` mit beiden Assets, aber nur nach ausdrücklicher Freigabe durch den Nutzer.
+2. `scripts/package.ps1`: store format `model-inspector_<version>_windows_amd64.zip` and `checksums.txt`.
+3. `scripts/test-store-install.ps1`: offline with the core's store client.
+4. `gh release create v<version>` with both assets, only after the user's explicit approval.
 
-Version steht in `internal/hostplugin/plugin.go`, `scripts/build.ps1` und `store/registry.json`.
+The version lives in `internal/hostplugin/plugin.go`, `scripts/build.ps1`, `scripts/package.ps1`, `scripts/test-store-install.ps1` and `store/registry.json`.
 
-## Doku
+## Docs
 
-`TEST_REPORT.md` (Abnahmekriterien A01–A20) und `CHANGELOG.md` bei relevanten Änderungen aktualisieren. Nur belegte Ergebnisse eintragen, knapp formulieren. Hintergrund: `RECON.md`, `ARCHITECTURE.md`, ursprünglicher Auftrag in `CPA_Model_Inspector_Arbeitsanforderung.md`.
+Update `TEST_REPORT.md` (acceptance criteria A01–A20) and `CHANGELOG.md` on relevant changes. Record only proven results, briefly. Background: `RECON.md`, `ARCHITECTURE.md`, original brief in `docs/requirements.md`.

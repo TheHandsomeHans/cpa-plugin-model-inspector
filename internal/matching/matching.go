@@ -1,7 +1,7 @@
 // Package matching associates an inventory model ID with models.dev reference
 // entries. It performs no network access and never invents an association:
-// only an exact model ID at exactly one first-party provider counts as a
-// match. Every other association is reported as a candidate together with the
+// only an exact model ID (or, as a reported fallback, the same ID up to letter
+// case) at exactly one first-party provider counts as a match. Every other association is reported as a candidate together with the
 // rule that produced it, or as ambiguous, and is never auto-selected.
 package matching
 
@@ -30,6 +30,8 @@ const (
 	RuleStripPrefix   Rule = "strip_prefix"      // part after the first "/" matched a first party
 	RuleStripSuffix   Rule = "strip_suffix"      // ID without a listed suffix matched a first party
 	RuleNonFirstParty Rule = "non_first_party"   // exact ID only at third-party hosts/gateways
+	// RuleCaseInsensitive: the ID differs only in letter case at exactly one first party.
+	RuleCaseInsensitive Rule = "exact_case_insensitive"
 )
 
 // MaxCandidates bounds the response size per model.
@@ -77,7 +79,8 @@ func DefaultOptions() Options {
 	}
 }
 
-// Match never folds case, trims, resolves aliases or compares versions.
+// Match folds letter case only as a fallback (reported as its own rule); it
+// never trims, resolves aliases or compares versions.
 func Match(doc *reference.Document, cpaProvider, modelID string, opts Options) Result {
 	empty := Result{Status: NotFound, Candidates: []Ref{}}
 	if doc == nil || modelID == "" {
@@ -109,6 +112,25 @@ func Match(doc *reference.Document, cpaProvider, modelID string, opts Options) R
 			refs = append(refs, Ref{p, modelID, RuleFirstParty})
 		}
 		return Result{Status: Ambiguous, Candidates: bound(refs)}
+	}
+
+	// Same ID up to letter case: one first-party hit counts, several stay ambiguous.
+	var folded []Ref
+	for p, ids := range doc.FoldedOccurrences(modelID) {
+		if firstParty[p] {
+			for _, id := range ids {
+				folded = append(folded, Ref{p, id, RuleCaseInsensitive})
+			}
+		}
+	}
+	sort.Slice(folded, func(i, j int) bool {
+		return folded[i].ProviderID+"\x00"+folded[i].ModelID < folded[j].ProviderID+"\x00"+folded[j].ModelID
+	})
+	if len(folded) == 1 {
+		return Result{Status: Exact, Match: &folded[0], Candidates: []Ref{}}
+	}
+	if len(folded) > 1 {
+		return Result{Status: Ambiguous, Candidates: bound(folded)}
 	}
 
 	var refs []Ref

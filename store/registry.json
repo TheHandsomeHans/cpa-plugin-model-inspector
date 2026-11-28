@@ -4,9 +4,9 @@
     {
       "id": "model-inspector",
       "name": "Model Inspector",
-      "description": "Inventories models of all API-key and OAuth connections, matches them against manufacturer data from models.dev and applies reviewed metadata corrections (context length, display name, modalities, thinking levels) through the core config API.",
+      "description": "Inventories the models of all API-key and OAuth connections, compares config, vendor data (models.dev) and the core catalog side by side, and applies reviewed corrections (context length, display name, modalities, thinking levels) through the core config API. Includes config export and import.",
       "author": "TheHandsomeHans",
-      "version": "0.1.1",
+      "version": "0.2.0",
       "repository": "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector",
       "homepage": "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector",
       "license": "MIT",
@@ -14,7 +14,7 @@
       "locales": {
         "de": {
           "name": "Model Inspector",
-          "description": "Inventarisiert die Modelle aller API-Key- und OAuth-Verbindungen, gleicht sie mit Herstellerdaten von models.dev ab und übernimmt geprüfte Korrekturen (Context-Länge, Anzeigename, Modalitäten, Thinking-Level) über die Core-Config-API."
+          "description": "Inventarisiert die Modelle aller API-Key- und OAuth-Verbindungen, vergleicht Config, Herstellerdaten (models.dev) und Core-Katalog nebeneinander und übernimmt geprüfte Korrekturen (Context-Länge, Anzeigename, Modalitäten, Thinking-Level) über die Core-Config-API. Mit Config-Export und -Import."
         }
       }
     }

@@ -75,6 +75,9 @@ var (
 type Target struct {
 	Provider string `json:"provider"`
 	ModelID  string `json:"model_id"`
+	// MatchID optionally names the model ID used for the reference lookup,
+	// e.g. the upstream name behind a global alias. It never affects Resolve.
+	MatchID string `json:"match_id,omitempty"`
 }
 
 // Location is a resolved target inside one section.
@@ -176,6 +179,16 @@ func resolveOpenAI(section any, t Target) (Location, error) {
 	}
 	m := models[mi].(map[string]any)
 	return Location{Kind: KindOpenAI, Group: gi, Model: mi, Path: fmt.Sprintf("api-keys.openai-compatibility[name=%s].models[%s]", str(group["name"]), modelLabel(m))}, nil
+}
+
+// ModelNames returns the upstream name and the alias of a resolved
+// OpenAI-compatible model entry; both are empty for other kinds.
+func ModelNames(section any, loc Location) (name, alias string) {
+	if loc.Kind != KindOpenAI {
+		return "", ""
+	}
+	m := section.([]any)[loc.Group].(map[string]any)["models"].([]any)[loc.Model].(map[string]any)
+	return str(m["name"]), str(m["alias"])
 }
 
 func modelLabel(m map[string]any) string {
