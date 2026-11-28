@@ -31,18 +31,20 @@ function findAll(node, predicate, out = []) {
 }
 const button = (node, label) => findAll(node, x => x.tag === 'button' && x.textContent === label)[0];
 const IDS = ['status', 'results', 'summary', 'search', 'provider-tabs', 'kind', 'state', 'match', 'refresh', 'more', 'result-count',
-  'model-select', 'prev', 'next', 'model-info', 'strip',
+  'model-select', 'prev', 'next', 'model-info', 'strip', 'ecpa',
   'reference-start', 'reference-check', 'reference-cancel', 'reference-status', 'reference-result', 'reference-provider', 'reference-model',
   'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'pending-details', 'preview-result', 'apply',
   'backup', 'apply-status', 'history', 'export-history', 'key-box', 'key-input', 'key-submit',
   'import-file', 'import-panel', 'import-summary', 'import-backup', 'import-confirm', 'import-cancel', 'zoom-out', 'zoom-in', 'theme-toggle'];
-function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DISPLAY'}}), reply, throwsStorage = false, throwsWrite = false, downloads = null, picker = null, viewPrefs = null} = {}) {
+function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DISPLAY'}}), reply, throwsStorage = false, throwsWrite = false, downloads = null, picker = null, viewPrefs = null, hash = '', opened = null, clipboard = null} = {}) {
   const nodes = Object.fromEntries(IDS.map(id => [id, new Node('div')]));
   nodes['import-backup'].checked = true;
   // Short timers (polling, downloads) run through timers; the 10-minute screening chain goes to longTimers.
   const calls = [], timers = [], longTimers = [];
   const root = new Node('html');
   const document = {getElementById: id => { assert.ok(nodes[id], id); return nodes[id]; }, createElement: tag => new Node(tag), body: new Node('body'), documentElement: root};
+  const bodyClasses = [];
+  document.body.classList = {add: c => bodyClasses.push(c)};
   // Only the view preference may be written; any other write is recorded and fails.
   const viewStore = viewPrefs === null ? {} : {'model-inspector.view': viewPrefs}, storageWrites = [], badWrites = [];
   const localStorage = {
@@ -50,13 +52,13 @@ function setup({auth = JSON.stringify({state: {managementKey: 'test-key-NEVER-DI
     setItem: (key, value) => { if (key !== 'model-inspector.view') { badWrites.push(key); throw Error('storage write'); } if (throwsWrite) throw Error('quota'); viewStore[key] = value; storageWrites.push(value); },
     removeItem: () => { throw Error('storage write'); }};
   const fetch = async (url, options) => { calls.push({url, options}); return reply(url, options); };
-  const context = {document, localStorage, fetch, Date, Set, Map, Promise, Number, setTimeout: (fn, ms) => (ms >= 60000 ? longTimers : timers).push(fn), showSaveFilePicker: picker};
+  const context = {document, localStorage, fetch, Date, Set, Map, Promise, Number, setTimeout: (fn, ms) => (ms >= 60000 ? longTimers : timers).push(fn), showSaveFilePicker: picker, location: {href: 'http://host/v0/resource/plugins/model-inspector/index' + hash, hash}, window: {open: (url, target, features) => { if (opened) opened.push({url, target, features}); }}, navigator: {clipboard: clipboard || {writeText: async () => { throw Error('denied'); }}}};
   if (downloads) {
     context.Blob = class { constructor(parts) { downloads.push(parts.join('')); } };
     context.URL = {createObjectURL: () => 'blob:test', revokeObjectURL: () => {}};
   }
   vm.runInNewContext(script, context, {filename: 'resource.js'});
-  return {nodes, calls, timers, longTimers, root, viewStore, storageWrites, badWrites};
+  return {nodes, calls, timers, longTimers, root, viewStore, storageWrites, badWrites, bodyClasses};
 }
 const ok = data => async () => ({ok: true, status: 200, json: async () => data});
 const reply = (data, status = 200, headers = {}) => ({ok: status >= 200 && status < 300, status, headers: {get: name => headers[name.toLowerCase()] || null},
@@ -193,6 +195,7 @@ async function run() {
   await correctionChecks();
   await twoSectionChecks();
   await familyChecks();
+  await ecpaChecks();
   await importChecks();
   await viewChecks();
   await saveChecks();
@@ -1128,3 +1131,47 @@ async function differenceChecks() {
 }
 
 run().catch(err => { process.stderr.write(String(err.stack || err)); process.exitCode = 1; });
+
+// Values for EasyCLIProxyAPI client dialogs: vendor first, CLIProxyAPI catalog as
+// fallback, copyable, and a new window that shows only values from the fragment.
+async function ecpaChecks() {
+  const inventory = {credentials: [{credential_id: 'o', provider: 'claude', auth_kind: 'oauth', models_state: 'known', models: ['sonnet-q']}]};
+  const ref = {source: {RetrievedAt: 't'}, provider_id: 'anthropic', model_id: 'sonnet-q', context_limit: {Present: true, Value: 900000},
+    input_modalities: {Present: true, Value: ['text', 'image', 'pdf']}, structured_output: {Present: true, Value: true},
+    reasoning_options: {Present: true, Value: [{Kind: 'effort', Values: {Present: true, Value: ['none', 'low', 'high']}}]}};
+  const extra = async url => {
+    if (url === '/v8/management/config/oauth/settings') return reply('{}', 200, {etag: '"e"'});
+    if (url === '/v8/management/config/oauth/model-alias') return reply({});
+    if (url === '/v8/management/routing/model-definitions/claude') return reply({models: [{id: 'sonnet-q', context_length: 200000, max_completion_tokens: 64000}]});
+    if (url.endsWith('/plan')) return reply({targets: [{provider: 'claude', model_id: 'sonnet-q', path: 'p', match_status: 'exact', reference_values: ref,
+      proposals: [{field: 'max-context-length', current_present: false, proposed: 900000, status: 'missing'}]}]});
+    return undefined;
+  };
+  const opened = [], copied = [];
+  const x = setup({reply: server({inventory, extra}), opened, clipboard: {writeText: async t => { copied.push(t); }}});
+  await settle();
+  const panel = text(x.nodes.ecpa).replace(/\s+/g, ' ');
+  assert.match(panel, /For EasyCLIProxyAPI client dialogs · sonnet-q · claude/);
+  assert.match(panel, /Context window \(tokens\) 900,000 models\.dev/);
+  assert.match(panel, /Max output tokens 64,000 CLIProxyAPI catalog/);
+  assert.match(panel, /Reasoning levels disabled low high models\.dev/);
+  assert.match(panel, /Image \(Vision\) yes models\.dev PDF yes models\.dev Video no models\.dev/);
+  assert.match(panel, /Structured output \(JSON Schema\) yes models\.dev Native web search not stated/);
+  await button(x.nodes.ecpa, 'Copy values').fire('click');
+  assert.match(copied[0], /^sonnet-q \(claude\)\nContext window \(tokens\): 900000 \[models\.dev\]/);
+  button(x.nodes.ecpa, 'Open in new window').fire('click');
+  assert.equal(opened.length, 1); assert.equal(opened[0].target, '_blank'); assert.equal(opened[0].features, 'noopener');
+  assert.ok(opened[0].url.startsWith('http://host/v0/resource/plugins/model-inspector/index#ecpa='));
+  // The new window renders the fragment without any request.
+  const hash = opened[0].url.slice(opened[0].url.indexOf('#'));
+  const w = setup({hash, reply: () => { throw Error('must not fetch'); }});
+  await settle();
+  assert.equal(w.calls.length, 0); assert.deepEqual(w.bodyClasses, ['ecpa-only']);
+  assert.match(text(w.nodes.ecpa).replace(/\s+/g, ' '), /sonnet-q · claude .*Context window \(tokens\) 900,000 models\.dev/);
+  // A crafted or oversized fragment is ignored and the normal page loads.
+  for (const bad of ['#ecpa=%7Bbad', '#ecpa=' + encodeURIComponent(JSON.stringify({model: 'm', provider: 'p', lines: [['x', {evil: 1}, 's']]})), '#ecpa=' + 'a'.repeat(9000)]) {
+    const y = setup({hash: bad, reply: server({inventory: {credentials: []}})});
+    await settle();
+    assert.deepEqual(y.bodyClasses, []); assert.ok(y.calls.length > 0);
+  }
+}

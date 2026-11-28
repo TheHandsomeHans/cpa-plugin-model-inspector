@@ -99,3 +99,5 @@ option.has-diff{color:var(--amber)}option.has-other{color:var(--muted)}
 .row-diff{box-shadow:inset 3px 0 0 var(--amber);padding-left:.5rem}
 .diff-note{color:var(--amber)}
 .src{justify-self:start;font-size:.68rem;font-weight:800;letter-spacing:.05em;text-transform:uppercase;color:var(--muted);border:1px solid var(--line);border-radius:6px;padding:0 .35rem}
+.ecpa h3{margin:0 0 .3rem}.ecpa-list{display:grid;grid-template-columns:max-content 1fr;gap:.35rem 1rem;margin:.6rem 0}.ecpa-list dt{color:var(--muted);font-size:.85rem;font-weight:700}.ecpa-list dd{margin:0;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.ecpa .btn{margin-right:.5rem}
+body.ecpa-only .app>*:not(#ecpa){display:none}

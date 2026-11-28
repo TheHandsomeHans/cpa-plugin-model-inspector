@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- **Values for EasyCLIProxyAPI client dialogs:** below the cards, each model lists the values its client dialog in EasyCLIProxyAPI asks for (context window, max output tokens, reasoning levels with none shown as disabled, image/PDF/video input, structured output; web search and mid-conversation system messages are not stated by any source). Vendor values come first (live or models.dev), the CLIProxyAPI catalog fills gaps, and every value names its source. "Copy values" copies them as text. "Open in new window" passes the values in the URL fragment: the new window (the system browser when opened from EasyCLIProxyAPI) shows only these values, needs no key and makes no requests, so it can sit next to the dialog. A crafted or oversized fragment is ignored.
+
 ## 0.5.1
 
 - **All differences visible:** rows where the effective value (config, else the CLIProxyAPI default) differs from the vendor value are marked in all three cards, including fields the core cannot store for that model ("Differs from vendor (not editable here)"). The dropdown, header and "With differences" filter count editable and other differences separately ("● N editable · M other", "◦" for other-only), so an OAuth model with only non-writable differences is no longer shown as unchanged.

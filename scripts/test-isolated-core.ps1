@@ -1,7 +1,7 @@
 # Requires PowerShell 7 on Windows. This test never signals or terminates a process.
 param(
     [Parameter(Mandatory = $true)] [string] $CoreExecutable,
-    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/build-0.5.1/model-inspector-v0.5.1.dll'),
+    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/build-0.5.2/model-inspector-v0.5.2.dll'),
     # Cores without the optional auth_kind patch report API-key connections as
     # unknown. This switch reports that known gap as a warning instead of
     # failing, so the write-path checks still run against such a core.

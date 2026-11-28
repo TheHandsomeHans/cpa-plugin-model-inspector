@@ -81,6 +81,16 @@ As of 28 November 2026. This report separates unit tests, native ABI tests with 
 
   See [docs/plugin-conformance.md](docs/plugin-conformance.md).
 
+### 0.5.2 (28 November 2026)
+- JS tests:
+  - Panel values with sources: live or models.dev, CLIProxyAPI catalog as fallback, none shown as disabled, not stated values.
+  - "Copy values" text.
+  - "Open in new window" uses `_blank` and `noopener` and a fragment URL.
+  - The fragment view renders without any request; a crafted, wrongly typed or oversized fragment loads the normal page.
+- Browser fixture: the panel showed live values (context 500,000, max output 128,000) and models.dev values. The generated URL (about 720 characters) opened as a values-only page (`ecpa-only`, only the panel visible).
+- Build `dist/build-0.5.2` (DLL SHA-256 `8ec7a2e9a29d2a64e096c84006855287bc363911f90da1aa1c3700713bc09737`), ZIP SHA-256 `9359f7adce57646ca28bdde51e89d65bfd95ad0a97216995a981e58e00627a8a`. Race tests, store test and `test-isolated-core.ps1` on the installed-core copy passed (Exit 0).
+- Not verified: that EasyCLIProxyAPI opens the new window in the system browser (taken from its source, `on_new_window`).
+
 ### 0.5.1 (28 November 2026)
 - Reported by the user: `gpt-6-luna` (Codex OAuth) differed from the vendor in input types, reasoning levels and display name, but showed no difference, because only writable fields were counted.
 - JS tests: four OAuth models cover other-only differences ("◦ … 3 other differences", rows marked, "not editable here"), equal values in another order and case (no mark), editable-only differences, and both kinds together; filter and group count.

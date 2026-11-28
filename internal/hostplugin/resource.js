@@ -298,6 +298,7 @@
   const LEVELS = ['none', 'auto', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
   const BOOL_FIELDS = ['thinking.zero-allowed', 'thinking.dynamic-allowed'];
   const INT_FIELDS = {'max-context-length': [1, 100000000], 'thinking.min': [0, 10000000], 'thinking.max': [0, 10000000]};
+  const ecpaBox = $('ecpa');
   const pendingList = $('pending'), pendingStatus = $('pending-status'), previewResult = $('preview-result');
   const pendingDetails = $('pending-details');
   const applyButton = $('apply'), applyStatus = $('apply-status'), historyList = $('history');
@@ -730,6 +731,7 @@
     const vendor = card('Vendor', hasLive ? 'Provider (live) + ' + refText : refText, 'vendor');
     const coreTitle = v.pair.provider.startsWith('openai-compatible-') ? 'OpenAI-compatible providers have no CLIProxyAPI catalog entry.' : v.loading ? 'Loading…' : v.core ? 'CLIProxyAPI model definition for channel ' + v.coreChannel + '.' : v.core === null ? 'Not in the CLIProxyAPI catalog for channel ' + v.coreChannel + '.' : 'CLIProxyAPI catalog unavailable.';
     const core = card('CLIProxyAPI catalog', coreTitle, 'core');
+    const vals = {};
     ROWS.forEach(spec => {
       if (spec.section) {
         [current, vendor, core].forEach(c => c.appendChild(element('div', spec.section, 'section-title')));
@@ -738,6 +740,7 @@
       const label = spec.label || fieldLabel(spec.field);
       const coreValue = v.core ? spec.core(v.core) : undefined;
       const vendorValue = spec.vendor(ref || {}, lv);
+      vals[spec.field] = {vendor: vendorValue, core: coreValue, live: !!(spec.live && lv[spec.live] !== undefined && lv[spec.live] !== null)};
       const vendorRow = row(vendor, label);
       vendorRow.appendChild(valueNode(vendorValue));
       if (spec.live && lv[spec.live] !== undefined && lv[spec.live] !== null) vendorRow.appendChild(element('span', 'live', 'src'));
@@ -755,6 +758,77 @@
     current.appendChild(planned && !planned.error && planned.proposals.length ? formActions(v, planned) : element('div'));
     vendor.appendChild(element('div')); core.appendChild(element('div'));
     [current, vendor, core].forEach(c => strip.appendChild(c));
+    renderEcpa(v, vals, ref);
+  }
+  // Values for EasyCLIProxyAPI's client model dialogs (e.g. ZCode): those settings
+  // live in EasyCLIProxyAPI, not in the core, so the page only shows them to copy.
+  function ecpaLines(v, vals, ref) {
+    const pick = field => {
+      const x = vals[field] || {};
+      if (x.vendor !== undefined && x.vendor !== null) return [x.vendor, x.live ? 'live' : 'models.dev'];
+      if (x.core !== undefined && x.core !== null) return [x.core, 'CLIProxyAPI catalog'];
+      return [undefined, ''];
+    };
+    const has = (list, name) => Array.isArray(list) ? list.some(x => String(x).toLowerCase() === name) : undefined;
+    const yesNo = b => b === undefined ? undefined : b ? 'yes' : 'no';
+    const [ctx, ctxSrc] = pick('max-context-length'), [out, outSrc] = pick('output-limit');
+    const [types, typesSrc] = pick('input-modalities'), [vision, visionSrc] = pick('vision');
+    let [levels, levelsSrc] = pick('thinking.levels');
+    if (Array.isArray(levels)) levels = levels.map(l => String(l).toLowerCase() === 'none' ? 'disabled' : String(l).toLowerCase());
+    const structured = ref ? optional(ref.structured_output) : undefined;
+    return [
+      ['Context window (tokens)', ctx, ctxSrc],
+      ['Max output tokens', out, outSrc],
+      ['Reasoning levels', levels, levelsSrc],
+      ['Image (Vision)', yesNo(vision), visionSrc],
+      ['PDF', yesNo(has(types, 'pdf')), types ? typesSrc : ''],
+      ['Video', yesNo(has(types, 'video')), types ? typesSrc : ''],
+      ['Structured output (JSON Schema)', yesNo(structured), structured === undefined ? '' : 'models.dev'],
+      ['Native web search', undefined, ''],
+      ['Mid-conversation system messages', undefined, '']
+    ];
+  }
+  function renderEcpa(v, vals, ref) {
+    const lines = ecpaLines(v, vals, ref);
+    renderEcpaView(v.pair.model, v.pair.provider, lines);
+    // The values travel in the URL fragment, so the new window needs no key and
+    // makes no requests; EasyCLIProxyAPI opens it in the system browser.
+    const payload = JSON.stringify({model: v.pair.model, provider: v.pair.provider, lines: lines.map(([label, value, src]) => [label, value === undefined ? null : value, src])});
+    ecpaBox.appendChild(button('Open in new window', 'btn small', () => {
+      window.open(location.href.split('#')[0] + '#ecpa=' + encodeURIComponent(payload), '_blank', 'noopener');
+    }));
+  }
+  // Strict reader for a fragment that anyone could craft: only short text values.
+  function parseEcpaFragment(hash) {
+    if (typeof hash !== 'string' || hash.indexOf('#ecpa=') !== 0 || hash.length > 8192) return null;
+    try {
+      const d = JSON.parse(decodeURIComponent(hash.slice(6)));
+      const text = (s, max) => typeof s === 'string' && s.length <= max;
+      const val = x => x === null || typeof x === 'number' || text(x, 200) || (Array.isArray(x) && x.length <= 20 && x.every(y => text(y, 40)));
+      if (!d || !text(d.model, 256) || !text(d.provider, 256) || !Array.isArray(d.lines) || d.lines.length > 20) return null;
+      if (!d.lines.every(l => Array.isArray(l) && l.length === 3 && text(l[0], 80) && val(l[1]) && text(l[2], 40))) return null;
+      return {model: d.model, provider: d.provider, lines: d.lines.map(([label, value, src]) => [label, value === null ? undefined : value, src])};
+    } catch (_) { return null; }
+  }
+  function renderEcpaView(model, provider, lines) {
+    clear(ecpaBox);
+    ecpaBox.appendChild(element('h3', 'For EasyCLIProxyAPI client dialogs · ' + model + ' · ' + provider));
+    ecpaBox.appendChild(element('p', 'Clients such as ZCode take these values from their model dialog in EasyCLIProxyAPI, not from CLIProxyAPI. Enter them there and save. Unknown values are not stated by any source.', 'hint'));
+    const list = element('dl', undefined, 'ecpa-list');
+    lines.forEach(([label, value, src]) => {
+      list.appendChild(element('dt', label));
+      const dd = element('dd'); dd.appendChild(valueNode(value === undefined ? 'not stated' : value));
+      if (src) dd.appendChild(element('span', src, 'src'));
+      list.appendChild(dd);
+    });
+    ecpaBox.appendChild(list);
+    const text = model + ' (' + provider + ')\n' + lines.map(([label, value, src]) => label + ': ' + (value === undefined ? 'not stated' : show(value)) + (src ? ' [' + src + ']' : '')).join('\n');
+    ecpaBox.appendChild(button('Copy values', 'btn small', async () => {
+      try { await navigator.clipboard.writeText(text); copyNote.textContent = 'Copied.'; }
+      catch (_) { copyNote.textContent = 'Copying is not available here; select the values instead.'; }
+    }));
+    const copyNote = element('span', '', 'hint');
+    ecpaBox.appendChild(copyNote);
   }
   function formActions(v, planned) {
     const box = element('div', undefined, 'form-actions');
@@ -1363,5 +1437,7 @@
   zoomIn.addEventListener('click', () => stepScale(0.1));
   themeToggle.addEventListener('click', () => { prefs.theme = THEMES[(THEMES.indexOf(prefs.theme) + 1) % THEMES.length]; applyView(); savePrefs(); });
   applyView();
-  load();
+  // A window opened by "Open in new window" shows only the passed values.
+  const fragment = typeof location !== 'undefined' ? parseEcpaFragment(location.hash) : null;
+  if (fragment) { document.body.classList.add('ecpa-only'); renderEcpaView(fragment.model, fragment.provider, fragment.lines); } else load();
 })();
