@@ -1,7 +1,7 @@
 # Requires PowerShell 7 on Windows. This test never signals or terminates a process.
 param(
     [Parameter(Mandatory = $true)] [string] $CoreExecutable,
-    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/build-0.2.0/model-inspector-v0.2.0.dll'),
+    [string] $PluginDll = (Join-Path (Split-Path -Parent $PSScriptRoot) 'dist/build-0.3.0/model-inspector-v0.3.0.dll'),
     # Cores without the optional auth_kind patch report API-key connections as
     # unknown. This switch reports that known gap as a warning instead of
     # failing, so the write-path checks still run against such a core.
@@ -259,11 +259,11 @@ try {
     function Get-Config([string] $sectionPath) { return Invoke-FixtureGet $port $process.Id "/v8/management/config/$sectionPath" $password }
     function Get-ETag { $r = Get-Config 'api-keys/openai-compatibility'; if ($r.Status -ne 200 -or -not $r.Headers['etag']) { throw 'Config ETag unavailable.' }; return $r.Headers['etag'] }
     function ConvertTo-Canonical($value) { return ConvertTo-Json -InputObject $value -Depth 64 -Compress }
-    function Invoke-PlanApply([string] $kind, [string] $sectionJson, [string] $changesJson) {
+    function Invoke-PlanApply([string] $kind, [string] $sectionJson, [string] $changesJson, [int] $expectedDiff = 1) {
         $r = Invoke-FixtureRequest $port $process.Id 'POST' '/v0/management/model-inspector/plan' $password ('{"action":"apply","kind":"' + $kind + '","section":' + $sectionJson + ',"changes":' + $changesJson + '}') $json
-        if ($r.Status -ne 200) { throw "Plan ($kind) returned $($r.Status)." }
+        if ($r.Status -ne 200) { $detail = ($r.Body | ConvertFrom-Json -ErrorAction SilentlyContinue); throw "Plan ($kind) returned $($r.Status): $($detail.error) $($detail.message)" }
         $plan = $r.Body | ConvertFrom-Json -Depth 64
-        if (@($plan.diff).Count -ne 1) { throw "Plan ($kind) diff has $(@($plan.diff).Count) entries." }
+        if (@($plan.diff).Count -ne $expectedDiff) { throw "Plan ($kind) diff has $(@($plan.diff).Count) entries." }
         return [string]$plan.section_json
     }
     function Invoke-ConfigPut([string] $sectionPath, [string] $body, [string] $etag) {
@@ -362,6 +362,35 @@ try {
     if ((ConvertTo-Canonical ((Get-Config 'api-keys/openai-compatibility').Body | ConvertFrom-Json -Depth 64)) -ne $originalCanon) { throw 'Import round trip changed the API-key section.' }
     [void](Invoke-FixtureGet $port $process.Id '/keep-alive' $password)
     Write-Host "Config export/import: export 200 with ETag, invalid YAML $($badYaml.Status), stale ETag 412, rejected imports left the file unchanged, round trip 200 with the section unchanged."
+
+    # ---- API-key family: create a Claude group through the config API, then edit
+    # display name, context and thinking budget through /plan; the core validates the result ----
+    $claudeKey = $syntheticApiKey + '-claude'
+    $claudeGroup = '[{"name":"synthetic-claude","base-url":"' + $denyUrl + '","keys":[{"api-key":"' + $claudeKey + '"}],"models":[{"name":"claude-synthetic","alias":"claude-synthetic-alias"}]}]'
+    $claudeCreate = Invoke-ConfigPut 'api-keys/claude' $claudeGroup (Get-ETag)
+    if ($claudeCreate.Status -ne 200) { throw "Creating the synthetic Claude group returned $($claudeCreate.Status)." }
+    $claudeNow = Get-Config 'api-keys/claude'
+    if ($claudeNow.Status -ne 200) { throw "Claude section GET returned $($claudeNow.Status)." }
+    if ($env:INSPECTOR_TEST_VERBOSE -eq '1') { Write-Host ('Claude section (key redacted): ' + $claudeNow.Body.Replace($claudeKey, '[key]')) }
+    $claudeTarget = '{"provider":"claude","model_id":"claude-synthetic-alias"}'
+    $claudeChanges = '[' + (@(
+        ('{"target":' + $claudeTarget + ',"field":"display-name","value":"Synthetic Claude","expect_absent":true}'),
+        ('{"target":' + $claudeTarget + ',"field":"max-context-length","value":222222,"expect_absent":true}'),
+        ('{"target":' + $claudeTarget + ',"field":"thinking.min","value":1024}'),
+        ('{"target":' + $claudeTarget + ',"field":"thinking.max","value":24000}'),
+        ('{"target":' + $claudeTarget + ',"field":"thinking.zero-allowed","value":true}')
+    ) -join ',') + ']'
+    $claudeCandidate = Invoke-PlanApply 'claude-api-key' $claudeNow.Body $claudeChanges 5
+    $claudePut = Invoke-ConfigPut 'api-keys/claude' $claudeCandidate $claudeNow.Headers['etag']
+    if ($claudePut.Status -ne 200) { throw "Claude group PUT returned $($claudePut.Status): $($claudePut.Body.Length) bytes." }
+    $claudeRead = (Get-Config 'api-keys/claude').Body | ConvertFrom-Json -Depth 64
+    $claudeModel = @($claudeRead)[0].models[0]
+    if ($claudeModel.'display-name' -ne 'Synthetic Claude' -or $claudeModel.'max-context-length' -ne 222222 -or $claudeModel.thinking.min -ne 1024 -or $claudeModel.thinking.max -ne 24000 -or $claudeModel.thinking.'zero-allowed' -ne $true) { throw 'Claude group values not read back.' }
+    if (-not (ConvertTo-Canonical $claudeRead).Contains($claudeKey)) { throw 'Claude group key changed by write.' }
+    if ((ConvertTo-Canonical ((Get-Config 'api-keys/openai-compatibility').Body | ConvertFrom-Json -Depth 64)) -ne $originalCanon) { throw 'Claude write changed the OpenAI-compatible section.' }
+    $claudeRuntime = 'not observed'
+    try { $claudeRuntime = Wait-ContextLength @('claude-synthetic-alias') 222222 } catch { Write-Warning "Claude group: effective context length not observed via /v1beta/models ($($_.Exception.Message))." }
+    Write-Host "API-key family (claude): group created via config API, plan with 5 field changes, PUT 200, display name, context and thinking budget read back, key and other sections unchanged; runtime context: $claudeRuntime."
     Write-Host 'Isolated Core write-path checks passed.'
 } finally {
     $didExit = $true; $exitCode = 0

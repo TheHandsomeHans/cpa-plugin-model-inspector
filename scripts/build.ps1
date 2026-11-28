@@ -6,9 +6,9 @@ if ([System.IO.Path]::IsPathRooted($OutputDirectory) -or ($OutputDirectory -spli
     throw 'OutputDirectory must be a relative path inside the project.'
 }
 $destination = Join-Path $project $OutputDirectory
-$dll = Join-Path $destination 'model-inspector-v0.2.0.dll'
+$dll = Join-Path $destination 'model-inspector-v0.3.0.dll'
 $checksum = Join-Path $destination 'SHA256SUMS.txt'
-$header = Join-Path $destination 'model-inspector-v0.2.0.h'
+$header = Join-Path $destination 'model-inspector-v0.3.0.h'
 
 if (-not (Get-Command go -ErrorAction SilentlyContinue)) { throw 'Go was not found.' }
 if (-not (Get-Command gcc -ErrorAction SilentlyContinue)) { throw 'A C compiler (gcc) was not found.' }

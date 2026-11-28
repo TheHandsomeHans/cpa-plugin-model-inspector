@@ -9,10 +9,11 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 async function settle() { for (let i = 0; i < 12; i++) await tick(); }
 
 class Node {
-  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.textContent = ''; this.value = ''; this.hidden = false; this.disabled = false; this.checked = false; this.className = ''; }
+  constructor(tag) { this.tag = tag; this.children = []; this.listeners = {}; this.attributes = {}; this.textContent = ''; this.value = ''; this.hidden = false; this.disabled = false; this.checked = false; this.className = ''; this.label = ''; this.style = {props: {}, setProperty(k, v) { this.props[k] = v; }}; }
   appendChild(child) { this.children.push(child); return child; }
   removeChild(child) { this.children.splice(this.children.indexOf(child), 1); }
   get firstChild() { return this.children[0]; }
+  insertBefore(child, ref) { const i = this.children.indexOf(ref); this.children.splice(i < 0 ? this.children.length : i, 0, child); return child; }
   get options() { return this.children; }
   setAttribute(name, value) { this.attributes[name] = String(value); }
   addEventListener(type, fn) { this.listeners[type] = fn; }
@@ -28,7 +29,7 @@ function findAll(node, predicate, out = []) {
   return out;
 }
 const button = (node, label) => findAll(node, x => x.tag === 'button' && x.textContent === label)[0];
-const IDS = ['status', 'results', 'summary', 'search', 'provider', 'kind', 'state', 'match', 'refresh', 'more', 'result-count',
+const IDS = ['status', 'results', 'summary', 'search', 'provider-tabs', 'kind', 'state', 'match', 'refresh', 'more', 'result-count',
   'model-select', 'prev', 'next', 'model-info', 'strip',
   'reference-start', 'reference-check', 'reference-cancel', 'reference-status', 'reference-result', 'reference-provider', 'reference-model',
   'catalog-status', 'catalog-refresh', 'queue-missing', 'preview', 'clear-pending', 'pending-status', 'pending', 'preview-result', 'apply',
@@ -71,6 +72,8 @@ function server({inventory, matches = noMatches, catalog = () => reply({state: '
 const actions = calls => calls.filter(c => /model-inspector\/(inventory|matches|reference)$/.test(c.url)).map(c => c.url.endsWith('/reference') ? JSON.parse(c.options.body).action : c.url.split('/').pop());
 const choose = async (n, provider, model) => { n['model-select'].value = provider + '\u0000' + model; n['model-select'].fire('change'); await settle(); };
 const cardText = (n, i) => text(n.strip.children[i]);
+const optionCount = select => findAll(select, x => x.tag === 'option').length;
+const tab = (n, label) => findAll(n['provider-tabs'], x => x.tag === 'button' && text(x).includes(label))[0];
 
 async function run() {
   const evil = '<img src=x onerror=alert(1)>';
@@ -95,30 +98,40 @@ async function run() {
   assert.match(n.status.textContent, /unknown/);
   assert.match(text(n.summary), /4/);
   // Picker: one entry per provider-model pair, sorted by model then provider.
-  assert.equal(n['model-select'].children.length, 4);
-  assert.equal(n['result-count'].textContent, 'Model 1 of 4.');
+  assert.equal(optionCount(n['model-select']), 4);
+  // Picker grouped by provider (optgroups), each option names model and provider.
+  assert.equal(n['result-count'].textContent, '1 / 4');
+  const groups = n['model-select'].children;
+  assert.deepEqual(groups.map(g => g.tag), ['optgroup', 'optgroup']);
+  assert.match(groups[1].label, /^provider-b — 2 model\(s\)$/);
+  assert.match(groups[1].children[0].textContent, /^other {3}· {3}provider-b {3}· {3}not yet matched$/);
   assert.ok(text(n['model-info']).includes(evil));
   assert.match(text(n['model-info']), /native model ID/);
   assert.equal(n.strip.children.length, 3);
-  assert.match(cardText(n, 0), /Current.*alias|Current/);
   assert.match(cardText(n, 2), /Core catalog unavailable/);
   for (const node of Object.values(n)) assert.ok(!findAll(node, x => x.tag === 'img').length);
   assert.equal(n.prev.disabled, true); assert.equal(n.next.disabled, false);
   n.next.fire('click'); await settle();
-  assert.equal(n['result-count'].textContent, 'Model 2 of 4.'); assert.match(text(n['model-info']), /^ *other · provider-b/);
+  assert.equal(n['result-count'].textContent, '2 / 4'); assert.match(text(n['model-info']), /^ *shared /);
+  // Provider tabs with counts; the badge color comes from the provider name.
+  assert.deepEqual(findAll(n['provider-tabs'], x => x.tag === 'button').map(b => text(b).replace(/\s+/g, ' ').trim()), ['All 4', evil + ' 2', 'provider-b 2']);
+  assert.ok(findAll(n['model-info'], x => x.className === 'badge prov')[0].style.props['--hue'] !== undefined);
+  tab(n, 'provider-b').fire('click');
+  assert.equal(optionCount(n['model-select']), 2); assert.equal(n['provider-tabs'].children[2].attributes['aria-selected'], 'true');
+  tab(n, 'All').fire('click');
   n.search.value = 'shared'; n.search.fire('input');
-  assert.equal(n['model-select'].children.length, 2);
+  assert.equal(optionCount(n['model-select']), 2);
   n.kind.value = 'api_key'; n.kind.fire('change');
-  assert.equal(n['model-select'].children.length, 1);
+  assert.equal(optionCount(n['model-select']), 1);
   n.search.value = ''; n.search.fire('input'); n.kind.value = ''; n.kind.fire('change');
   // Credentials list keeps its filters.
   assert.equal(n.results.children.length, 4);
   assert.match(text(n.results), /No models reported in this known list/);
   assert.match(text(n.results), /not known to be complete/);
   assert.match(text(n.results), /Unknown \(conflicting host auth types\)/);
-  n.provider.value = 'provider-b'; n.provider.fire('change'); assert.equal(n.results.children.length, 3);
+  tab(n, 'provider-b').fire('click'); assert.equal(n.results.children.length, 3);
   n.state.value = 'unknown'; n.state.fire('change'); assert.equal(n.results.children.length, 1);
-  assert.equal(n['model-select'].children.length, 0); assert.match(n['result-count'].textContent, /No model matches/);
+  assert.equal(optionCount(n['model-select']), 0); assert.match(n['result-count'].textContent, /No model matches/);
   await n.refresh.fire('click'); await settle();
   for (const node of Object.values(n)) assert.ok(!text(node).includes('test-key-NEVER-DISPLAY'));
 
@@ -135,7 +148,7 @@ async function run() {
   typed.nodes['key-submit'].fire('click'); await settle();
   assert.equal(typed.calls[0].options.headers.Authorization, 'Bearer typed-key-NEVER-DISPLAY');
   assert.equal(typed.nodes['key-input'].value, ''); assert.equal(typed.nodes['key-box'].hidden, true);
-  assert.ok(typed.nodes['model-select'].children.length > 0);
+  assert.ok(optionCount(typed.nodes['model-select']) > 0);
   typedStatus = 401;
   await typed.nodes.refresh.fire('click'); await settle();
   assert.match(typed.nodes.status.textContent, /authentication failed/); assert.equal(typed.nodes['key-box'].hidden, false);
@@ -156,12 +169,12 @@ async function run() {
   }
   let attempt = 0;
   const retry = setup({reply: server({inventory: () => ++attempt === 2 ? {ok: false, status: 401} : reply(data)})});
-  await settle(); assert.ok(retry.nodes['model-select'].children.length > 0);
+  await settle(); assert.ok(optionCount(retry.nodes['model-select']) > 0);
   await retry.nodes.refresh.fire('click'); await settle();
-  assert.equal(retry.nodes['model-select'].children.length, 0); assert.equal(retry.nodes.summary.children.length, 0);
+  assert.equal(optionCount(retry.nodes['model-select']), 0); assert.equal(retry.nodes.summary.children.length, 0);
   assert.equal(retry.nodes.strip.children.length, 0);
-  assert.equal(retry.nodes.provider.children.length, 1); assert.match(retry.nodes.status.textContent, /authentication failed/);
-  await retry.nodes.refresh.fire('click'); await settle(); assert.ok(retry.nodes['model-select'].children.length > 0);
+  assert.equal(retry.nodes['provider-tabs'].children.length, 0); assert.match(retry.nodes.status.textContent, /authentication failed/);
+  await retry.nodes.refresh.fire('click'); await settle(); assert.ok(optionCount(retry.nodes['model-select']) > 0);
 
   await manualReferenceChecks(data, evil);
   const start = process.hrtime.bigint();
@@ -169,14 +182,15 @@ async function run() {
   await aliasChecks();
   await correctionChecks();
   await twoSectionChecks();
+  await familyChecks();
   await importChecks();
   const many = setup({reply: server({inventory: {credentials: [{credential_id: 'id', provider: 'p', auth_kind: 'api_key', models_state: 'known', models: Array.from({length: 505}, (_, i) => 'model-' + i)}]}})});
-  await settle(); assert.equal(many.nodes['model-select'].children.length, 505);
+  await settle(); assert.equal(optionCount(many.nodes['model-select']), 505);
   const initialMs = Number(process.hrtime.bigint() - start) / 1e6;
   const searchStart = process.hrtime.bigint();
   many.nodes.search.value = 'model-504'; many.nodes.search.fire('input');
   const searchMs = Number(process.hrtime.bigint() - searchStart) / 1e6;
-  assert.equal(many.nodes['model-select'].children.length, 1);
+  assert.equal(optionCount(many.nodes['model-select']), 1);
   process.stdout.write(`all browser-script behavior checks passed; 505 synthetic models in simulated DOM: checks ${initialMs.toFixed(1)} ms, search ${searchMs.toFixed(1)} ms`);
 }
 
@@ -241,9 +255,11 @@ async function matchingChecks(evil) {
   assert.equal(m.nodes['catalog-refresh'].disabled, false);
   // First pair: claude-x at claude; three cards side by side.
   assert.match(text(m.nodes['model-info']), /models\.dev: anthropic \/ claude-x \(exact ID at the only first-party/);
-  assert.match(cardText(m.nodes, 0), /Not editable/);
-  assert.match(cardText(m.nodes, 1), /Vendor.*Context length 200000/);
-  assert.match(cardText(m.nodes, 2), /Core model definition for channel claude.*Context length 1000000.*Output limit 64000.*Display name Claude X/);
+  // A claude API-key pair is looked up in api-keys/claude; not editable here, but the core defaults show.
+  assert.match(cardText(m.nodes, 0), /could not be read.*Context window +Core default: +1,000,000/);
+  assert.ok(m.calls.some(c => c.url === '/v8/management/config/api-keys/claude'));
+  assert.match(cardText(m.nodes, 1), /Vendor.*Context window +200,000/);
+  assert.match(cardText(m.nodes, 2), /Core model definition for channel claude.*Display name +Claude X.*Context window +1,000,000.*Max output tokens +64,000/);
   assert.equal(m.calls.filter(c => c.url.endsWith('/model-definitions/claude')).length, 1);
   await choose(m.nodes, 'custom', 'claude-x');
   assert.match(text(m.nodes['model-info']), /Claude-X \(same ID up to letter case/);
@@ -256,7 +272,7 @@ async function matchingChecks(evil) {
   assert.match(text(m.nodes.summary), /2 \/ 1 \/ 1 \/ 1/);
   for (const [value, count] of [['exact', 2], ['ambiguous', 1], ['candidate', 1], ['not_found', 1], ['pending', 0], ['', 5]]) {
     m.nodes.match.value = value; m.nodes.match.fire('change');
-    assert.equal(m.nodes['model-select'].children.length, count, 'filter ' + value);
+    assert.equal(optionCount(m.nodes['model-select']), count, 'filter ' + value);
   }
   // Forced reload sends force and reports a stale catalog honestly.
   matches.catalog.state = 'stale';
@@ -308,10 +324,11 @@ async function aliasChecks() {
   await settle();
   assert.deepEqual(planBodies[0].targets, [{provider: 'claude', model_id: 'my-sonnet', match_id: 'claude-sonnet-x'}]);
   assert.match(text(x.nodes['model-info']), /global alias oauth\.model-alias\/claude: claude-sonnet-x → my-sonnet \(fork: original also listed\)/);
-  assert.match(cardText(x.nodes, 0), /Context length not set \(core default: 1000000\)/);
-  assert.match(cardText(x.nodes, 1), /anthropic \/ claude-sonnet-x.*Context length 900000/);
-  assert.match(cardText(x.nodes, 2), /Thinking levels low, high/);
-  // Only the context length is editable for OAuth.
+  assert.match(cardText(x.nodes, 0), /Context window not set · core default: 1000000/);
+  assert.match(cardText(x.nodes, 1), /anthropic \/ claude-sonnet-x.*Context window +900,000/);
+  assert.match(cardText(x.nodes, 2), /Reasoning levels +low +high/);
+  // OAuth: only the context window is editable; other rows show the core default and why.
+  assert.match(cardText(x.nodes, 0), /Reasoning levels +Core default: +low +high OAuth channels: the core only allows the context window here/);
   assert.equal(findAll(x.nodes.strip.children[0], node => node.tag === 'input').length, 1);
 }
 
@@ -362,16 +379,19 @@ async function correctionChecks() {
   const propose = JSON.parse(planCalls[planCalls.length - 1]);
   assert.equal(propose.action, 'propose'); assert.equal(propose.kind, 'openai-compatibility');
   assert.ok(planCalls[planCalls.length - 1].includes('12345678901234567890'), 'section must be passed as raw text');
-  assert.match(cardText(n, 0), /Config value; edits are queued automatically/);
-  assert.match(cardText(n, 0), /Context length not set/);
-  assert.match(cardText(n, 0), /Display name Old/);
-  assert.match(cardText(n, 0), /Output limit — The core config has no output-limit field/);
+  assert.match(cardText(n, 0), /Settings in OpenAI-compatible group. Edits are queued automatically/);
+  assert.match(cardText(n, 0), /Context window not set/);
+  assert.equal(findAll(n.strip.children[0], x => x.tag === 'input' && x.attributes['aria-label'] === 'New Display name')[0].value, 'Old');
+  assert.match(cardText(n, 0), /Basics .*Input & output types .*Reasoning .*Capabilities /);
+  assert.match(cardText(n, 0), /Max output tokens — The core has no per-model output-limit field/);
   assert.match(text(n['model-info']), /Config entry: cfg\[m1\]/);
   const inputs = () => findAll(n.strip.children[0], node => node.tag === 'input');
-  // context, display name and 5 input modalities (the fake proposes three fields)
+  // display name, context and 5 input types (the fake proposes three fields); unproposed rows explain why
   assert.equal(inputs().length, 7);
+  assert.match(cardText(n, 0), /Output types — Not configurable for this entry/);
   // Editing queues the change; the old value is struck through; revert unqueues.
-  const contextInput = () => inputs()[0];
+  const byLabel = label => findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === label)[0];
+  const contextInput = () => byLabel('New Context window');
   contextInput().value = '128000'; contextInput().fire('change');
   assert.equal(n.pending.children.length, 1); assert.match(n['pending-status'].textContent, /1 pending/);
   const old = findAll(n.strip, node => node.tag === 'del')[0];
@@ -383,9 +403,9 @@ async function correctionChecks() {
   assert.equal(n.pending.children.length, 0); assert.match(n['apply-status'].textContent, /whole number/);
   contextInput().value = '128000'; contextInput().fire('change');
   // Setting the configured value again unqueues.
-  const nameInput = inputs()[1];
+  const nameInput = byLabel('New Display name');
   nameInput.value = 'New'; nameInput.fire('change'); assert.equal(n.pending.children.length, 2);
-  inputs()[1].value = 'Old'; inputs()[1].fire('change'); assert.equal(n.pending.children.length, 1);
+  byLabel('New Display name').value = 'Old'; byLabel('New Display name').fire('change'); assert.equal(n.pending.children.length, 1);
 
   // Meta Sync in overwrite mode blocks the preview; a failing plugin list blocks too.
   const plansBefore = planCalls.length;
@@ -405,7 +425,7 @@ async function correctionChecks() {
   assert.equal(apply.action, 'apply');
   assert.deepEqual(apply.changes, [{target: {provider: 'openai-compatible-acme', model_id: 'm1'}, field: 'max-context-length', value: 128000, expect_absent: true}]);
   assert.equal(puts.length, 0); assert.equal(n.apply.disabled, false);
-  assert.match(text(n['preview-result']), /cfg\[m1\] · Context length: not set → 128000/);
+  assert.match(text(n['preview-result']), /cfg\[m1\] · Context window: not set → 128000/);
   assert.match(text(n['preview-result']), /Note: Comments are lost/);
 
   // Apply: If-Match with the previewed ETag, the exact candidate string, then read-back.
@@ -430,9 +450,9 @@ async function correctionChecks() {
 
   // Vendor value button and modality checkboxes queue with preconditions.
   n['clear-pending'].fire('click');
-  button(n.strip, 'Use vendor value').fire('click');
-  findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'Input modalities image')[0].checked = true;
-  findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'Input modalities image')[0].fire('change');
+  findAll(n.strip.children[0], x => x.tag === 'button' && x.textContent === 'Use vendor value')[1].fire('click');
+  findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'Input types image')[0].checked = true;
+  findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'Input types image')[0].fire('change');
   readbackClean = true; core.put = () => reply({status: 'ok'}, 200, {etag: '"e2"'});
   await n.preview.fire('click'); await settle();
   assert.deepEqual(JSON.parse(planCalls[planCalls.length - 1]).changes, [
@@ -440,7 +460,7 @@ async function correctionChecks() {
     {target: {provider: 'openai-compatible-acme', model_id: 'm1'}, field: 'input-modalities', value: ['image'], expect_absent: true}]);
   // Clearing a configured value queues its removal.
   n['clear-pending'].fire('click');
-  inputs()[1].value = ''; inputs()[1].fire('change');
+  byLabel('New Display name').value = ''; byLabel('New Display name').fire('change');
   assert.match(text(n.pending), /Display name → remove/);
 
   // Bulk queue covers both section kinds; OAuth settings may not exist yet.
@@ -499,6 +519,94 @@ async function twoSectionChecks() {
   await x.nodes.apply.fire('click'); await settle();
   assert.match(x.nodes['apply-status'].textContent, /changed while the preview was being prepared/);
   assert.equal(puts.length, 2);
+}
+
+// A provider with both an API-key group and OAuth credentials: the API-key
+// group (richer) is preferred, the OAuth settings stay one click away.
+async function familyChecks() {
+  const inventory = {credentials: [
+    {credential_id: 'k', provider: 'claude', auth_kind: 'unknown', models_state: 'known', models: ['sonnet-x']},
+    {credential_id: 'o', provider: 'claude', auth_kind: 'oauth', models_state: 'known', models: ['sonnet-x']}
+  ]};
+  const proposals = {
+    'claude-api-key': [
+      {field: 'max-context-length', current: 200000, current_present: true, proposed: 1000000, status: 'differs'},
+      {field: 'display-name', current_present: false, proposed: 'Sonnet X', status: 'missing'},
+      {field: 'thinking.levels', current_present: false, status: 'unavailable', reason: 'budget'},
+      {field: 'thinking.min', current_present: false, proposed: 1024, status: 'missing'},
+      {field: 'thinking.max', current_present: false, proposed: 64000, status: 'missing'},
+      {field: 'thinking.zero-allowed', current_present: false, status: 'unavailable'},
+      {field: 'thinking.dynamic-allowed', current: true, current_present: true, status: 'unavailable'}
+    ],
+    'oauth-settings': [{field: 'max-context-length', current_present: false, proposed: 1000000, status: 'missing'}]
+  };
+  const bodies = [];
+  const extra = async (url, options) => {
+    if (url === '/v8/management/config/api-keys/claude') return reply('[{"name":"g","keys":[{"api-key":"FAMILY-SENTINEL"}],"models":[{"name":"sonnet-x"}]}]', 200, {etag: '"f1"'});
+    if (url === '/v8/management/config/oauth/settings') return reply('{}', 200, {etag: '"f1"'});
+    if (url === '/v8/management/config/oauth/model-alias') return reply({});
+    if (url.endsWith('/plan')) {
+      const body = JSON.parse(options.body); bodies.push(body);
+      return reply({targets: [{provider: 'claude', model_id: 'sonnet-x', path: body.kind === 'oauth-settings' ? 'oauth.settings.claude[name=sonnet-x]' : 'api-keys.claude[0].models[name=sonnet-x]', match_status: 'exact', proposals: proposals[body.kind]}]});
+    }
+    return undefined;
+  };
+  const x = setup({reply: server({inventory, extra})});
+  await settle();
+  const n = x.nodes;
+  assert.deepEqual(bodies.slice(-2).map(b => b.kind), ['claude-api-key', 'oauth-settings']); // again after the match results arrive
+  assert.match(cardText(n, 0), /Settings in claude API-key group/);
+  assert.match(text(n['model-info']), /Config entry: api-keys\.claude\[0\]\.models\[name=sonnet-x\]/);
+  const by = label => findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === label)[0];
+  // Budget numbers and the dynamic switch (configured true) are editable.
+  by('New Thinking budget max').value = '-5'; by('New Thinking budget max').fire('change');
+  assert.match(n['apply-status'].textContent, /between 0 and 10000000/);
+  by('New Thinking budget max').value = '32000'; by('New Thinking budget max').fire('change');
+  assert.equal(by('Dynamic budget (-1)').checked, true);
+  by('Dynamic budget (-1)').checked = false; by('Dynamic budget (-1)').fire('change');
+  by('Thinking can be turned off (0)').checked = true; by('Thinking can be turned off (0)').fire('change');
+  const queued = () => findAll(n.pending, node => node.tag === 'li').map(li => li.textContent.trim());
+  assert.deepEqual(queued(), ['claude / sonnet-x: Thinking budget max → 32000', 'claude / sonnet-x: Dynamic budget (-1) → remove', 'claude / sonnet-x: Thinking can be turned off (0) → yes']);
+  // "Use all vendor values" queues every missing or differing proposal; reset clears this model.
+  button(n.strip, 'Use all vendor values').fire('click');
+  assert.equal(queued().length, 6);
+  assert.ok(queued().includes('claude / sonnet-x: Context window → 1000000'));
+  button(n.strip, 'Reset form').fire('click');
+  assert.equal(queued().length, 0);
+  // Switch to the OAuth settings target: only the context window is editable there.
+  button(n.strip, 'OAuth settings').fire('click');
+  assert.match(cardText(n, 0), /Settings in OAuth settings/);
+  assert.equal(findAll(n.strip.children[0], node => node.tag === 'input').length, 1);
+  assert.match(text(n['model-info']), /oauth\.settings\.claude\[name=sonnet-x\]/);
+  for (const node of Object.values(n)) assert.ok(!text(node).includes('FAMILY-SENTINEL'), 'secret rendered');
+  await thinkingSeedChecks();
+}
+
+// The core replaces the catalog thinking profile with a configured object, so the
+// first thinking edit copies the remaining catalog values; vendor budgets
+// (models.dev "budget_tokens") are shown.
+async function thinkingSeedChecks() {
+  const inventory = {credentials: [{credential_id: 'k', provider: 'claude', auth_kind: 'api_key', models_state: 'known', models: ['opus-y']}]};
+  const proposals = ['thinking.levels', 'thinking.min', 'thinking.max', 'thinking.zero-allowed', 'thinking.dynamic-allowed'].map(field => ({field, current_present: false, status: 'unavailable'}));
+  const extra = async url => {
+    if (url === '/v8/management/config/api-keys/claude') return reply('[{"name":"g","keys":[],"models":[{"name":"opus-y"}]}]', 200, {etag: '"t1"'});
+    if (url === '/v8/management/routing/model-definitions/claude') return reply({models: [{id: 'opus-y', thinking: {min: 1024, max: 64000, zero_allowed: true}}]});
+    if (url.endsWith('/plan')) return reply({targets: [{provider: 'claude', model_id: 'opus-y', path: 'p', match_status: 'exact',
+      reference_values: {source: {RetrievedAt: 't'}, provider_id: 'anthropic', model_id: 'opus-y', reasoning_options: {Present: true, Value: [{Kind: 'budget_tokens', Min: {Present: true, Value: 2048}, Max: {Present: true, Value: 128000}}]}},
+      proposals}]});
+    return undefined;
+  };
+  const x = setup({reply: server({inventory, extra})});
+  await settle();
+  const n = x.nodes;
+  assert.match(cardText(n, 1), /Thinking budget min +2,048 +Thinking budget max +128,000/);
+  const max = findAll(n.strip.children[0], node => node.tag === 'input' && node.attributes['aria-label'] === 'New Thinking budget max')[0];
+  max.value = '32000'; max.fire('change');
+  const queued = findAll(n.pending, node => node.tag === 'li').map(li => li.textContent.trim()).sort();
+  assert.deepEqual(queued, [
+    'claude / opus-y: Thinking budget max → 32000',
+    'claude / opus-y: Thinking budget min → 1024 (copied from core catalog)',
+    'claude / opus-y: Thinking can be turned off (0) → yes (copied from core catalog)']);
 }
 
 // Whole-file import: summary first, backup download, PUT config.yaml with If-Match.

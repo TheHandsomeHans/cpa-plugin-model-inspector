@@ -17,3 +17,6 @@ config.yml
 
 # Claude Code: personal local settings
 .claude/settings.local.json
+
+# Local agent tooling state
+/.omc/

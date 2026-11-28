@@ -10,7 +10,10 @@
 // Supported sections (core schema 38fe929, internal/config/config_types.go):
 //   - api-keys/openai-compatibility: a list of provider groups, each with a
 //     "models" list. Writable fields: max-context-length, display-name,
-//     input-modalities, output-modalities, thinking.levels.
+//     input-modalities, output-modalities and the thinking fields.
+//   - api-keys/<family> (claude, codex, gemini, xai, meta): the same list
+//     shape. Writable fields: max-context-length, display-name and the
+//     thinking fields.
 //   - oauth/settings: a map of channel to a list of {name, alias,
 //     max-context-length}. Writable field: max-context-length.
 //
@@ -34,7 +37,28 @@ type Kind string
 const (
 	KindOpenAI Kind = "openai-compatibility"
 	KindOAuth  Kind = "oauth-settings"
+	KindClaude Kind = "claude-api-key"
+	KindCodex  Kind = "codex-api-key"
+	KindGemini Kind = "gemini-api-key"
+	KindXAI    Kind = "xai-api-key"
+	KindMeta   Kind = "meta-api-key"
 )
+
+// APIKeyKinds lists the api-keys/<family> section kinds.
+var APIKeyKinds = []Kind{KindClaude, KindCodex, KindGemini, KindXAI, KindMeta}
+
+// family returns the api-keys family name of an API-key kind, or "".
+func family(k Kind) string {
+	for _, f := range APIKeyKinds {
+		if k == f {
+			return strings.TrimSuffix(string(k), "-api-key")
+		}
+	}
+	return ""
+}
+
+// listShaped reports kinds whose section is a list of groups with models.
+func listShaped(k Kind) bool { return k == KindOpenAI || family(k) != "" }
 
 type Field string
 
@@ -44,15 +68,30 @@ const (
 	FieldInputModalities  Field = "input-modalities"
 	FieldOutputModalities Field = "output-modalities"
 	FieldThinkingLevels   Field = "thinking.levels"
+	FieldThinkingMin      Field = "thinking.min"
+	FieldThinkingMax      Field = "thinking.max"
+	FieldThinkingZero     Field = "thinking.zero-allowed"
+	FieldThinkingDynamic  Field = "thinking.dynamic-allowed"
 )
+
+// thinkingKeys maps the fields stored in a model's "thinking" object to their key.
+var thinkingKeys = map[Field]string{
+	FieldThinkingLevels:  "levels",
+	FieldThinkingMin:     "min",
+	FieldThinkingMax:     "max",
+	FieldThinkingZero:    "zero-allowed",
+	FieldThinkingDynamic: "dynamic-allowed",
+}
 
 // Fields lists the writable fields per section kind.
 func Fields(k Kind) []Field {
-	switch k {
-	case KindOpenAI:
-		return []Field{FieldContext, FieldDisplayName, FieldInputModalities, FieldOutputModalities, FieldThinkingLevels}
-	case KindOAuth:
+	switch {
+	case k == KindOpenAI:
+		return []Field{FieldContext, FieldDisplayName, FieldInputModalities, FieldOutputModalities, FieldThinkingLevels, FieldThinkingMin, FieldThinkingMax, FieldThinkingZero, FieldThinkingDynamic}
+	case k == KindOAuth:
 		return []Field{FieldContext}
+	case family(k) != "":
+		return []Field{FieldContext, FieldDisplayName, FieldThinkingLevels, FieldThinkingMin, FieldThinkingMax, FieldThinkingZero, FieldThinkingDynamic}
 	}
 	return nil
 }
@@ -83,8 +122,8 @@ type Target struct {
 // Location is a resolved target inside one section.
 type Location struct {
 	Kind    Kind
-	Group   int    // openai: index into the group list
-	Model   int    // openai: index into the group's models
+	Group   int    // openai and API-key families: index into the group list
+	Model   int    // openai and API-key families: index into the group's models
 	Channel string // oauth: channel key
 	Entry   int    // oauth: index into the channel list, -1 = not present yet
 	Path    string // human-readable, secret-free path
@@ -120,7 +159,71 @@ func Resolve(kind Kind, section any, t Target) (Location, error) {
 	case KindOAuth:
 		return resolveOAuth(section, t)
 	}
+	if fam := family(kind); fam != "" {
+		return resolveFamily(kind, fam, section, t)
+	}
 	return Location{}, fmt.Errorf("%w: kind", ErrInvalid)
+}
+
+// matchModels returns every (group, model) index pair that exposes id. A
+// model is exposed under its alias, else its name; a group "prefix" may
+// additionally qualify the ID as "<prefix>/<id>". only >= 0 limits the scan
+// to that group.
+func matchModels(groups []any, only int, id string) [][2]int {
+	var out [][2]int
+	for gi, g := range groups {
+		group, ok := g.(map[string]any)
+		if !ok || (only >= 0 && gi != only) {
+			continue
+		}
+		ids := []string{id}
+		if prefix := strings.Trim(strings.TrimSpace(str(group["prefix"])), "/"); prefix != "" && strings.HasPrefix(id, prefix+"/") {
+			ids = append(ids, strings.TrimPrefix(id, prefix+"/"))
+		}
+		models, _ := group["models"].([]any)
+		for mi, mv := range models {
+			m, ok := mv.(map[string]any)
+			if !ok {
+				continue
+			}
+			exposed := str(m["alias"])
+			if exposed == "" {
+				exposed = str(m["name"])
+			}
+			for _, x := range ids {
+				if exposed == x {
+					out = append(out, [2]int{gi, mi})
+					break
+				}
+			}
+		}
+	}
+	return out
+}
+
+func modelAt(section any, gi, mi int) map[string]any {
+	return section.([]any)[gi].(map[string]any)["models"].([]any)[mi].(map[string]any)
+}
+
+func resolveFamily(kind Kind, fam string, section any, t Target) (Location, error) {
+	groups, ok := section.([]any)
+	if !ok {
+		return Location{}, fmt.Errorf("%w: api-keys.%s must be a list", ErrInvalid, fam)
+	}
+	if strings.ToLower(strings.TrimSpace(t.Provider)) != fam || t.ModelID == "" {
+		return Location{}, fmt.Errorf("%w: provider %q is not the %s API-key family", ErrNotFound, t.Provider, fam)
+	}
+	matches := matchModels(groups, -1, t.ModelID)
+	switch {
+	case len(matches) == 0:
+		return Location{}, fmt.Errorf("%w: model %q is not configured as a model entry in api-keys.%s; adding one would change routing", ErrNotFound, t.ModelID, fam)
+	case len(matches) > 1 && matches[0][0] != matches[len(matches)-1][0]:
+		return Location{}, fmt.Errorf("%w: model %q is configured in several groups of api-keys.%s; edit manually", ErrAmbiguous, t.ModelID, fam)
+	case len(matches) > 1:
+		return Location{}, fmt.Errorf("%w: several models expose %q", ErrAmbiguous, t.ModelID)
+	}
+	gi, mi := matches[0][0], matches[0][1]
+	return Location{Kind: kind, Group: gi, Model: mi, Path: fmt.Sprintf("api-keys.%s[%d].models[%s]", fam, gi, modelLabel(modelAt(section, gi, mi)))}, nil
 }
 
 func resolveOpenAI(section any, t Target) (Location, error) {
@@ -149,45 +252,24 @@ func resolveOpenAI(section any, t Target) (Location, error) {
 	if gi < 0 {
 		return Location{}, fmt.Errorf("%w: no group for provider %q", ErrNotFound, t.Provider)
 	}
-	group := groups[gi].(map[string]any)
-	ids := []string{t.ModelID}
-	if prefix := strings.Trim(strings.TrimSpace(str(group["prefix"])), "/"); prefix != "" && strings.HasPrefix(t.ModelID, prefix+"/") {
-		ids = append(ids, strings.TrimPrefix(t.ModelID, prefix+"/"))
+	matches := matchModels(groups, gi, t.ModelID)
+	if len(matches) > 1 {
+		return Location{}, fmt.Errorf("%w: several models expose %q", ErrAmbiguous, t.ModelID)
 	}
-	models, _ := group["models"].([]any)
-	mi := -1
-	for i, mv := range models {
-		m, ok := mv.(map[string]any)
-		if !ok {
-			continue
-		}
-		exposed := str(m["alias"])
-		if exposed == "" {
-			exposed = str(m["name"])
-		}
-		for _, id := range ids {
-			if exposed == id {
-				if mi >= 0 && mi != i {
-					return Location{}, fmt.Errorf("%w: several models expose %q", ErrAmbiguous, t.ModelID)
-				}
-				mi = i
-			}
-		}
-	}
-	if mi < 0 {
+	if len(matches) == 0 {
 		return Location{}, fmt.Errorf("%w: model %q not configured in this group", ErrNotFound, t.ModelID)
 	}
-	m := models[mi].(map[string]any)
-	return Location{Kind: KindOpenAI, Group: gi, Model: mi, Path: fmt.Sprintf("api-keys.openai-compatibility[name=%s].models[%s]", str(group["name"]), modelLabel(m))}, nil
+	mi := matches[0][1]
+	return Location{Kind: KindOpenAI, Group: gi, Model: mi, Path: fmt.Sprintf("api-keys.openai-compatibility[name=%s].models[%s]", str(groups[gi].(map[string]any)["name"]), modelLabel(modelAt(section, gi, mi)))}, nil
 }
 
-// ModelNames returns the upstream name and the alias of a resolved
-// OpenAI-compatible model entry; both are empty for other kinds.
+// ModelNames returns the upstream name and the alias of a resolved model
+// entry of a list-shaped section; both are empty for other kinds.
 func ModelNames(section any, loc Location) (name, alias string) {
-	if loc.Kind != KindOpenAI {
+	if !listShaped(loc.Kind) {
 		return "", ""
 	}
-	m := section.([]any)[loc.Group].(map[string]any)["models"].([]any)[loc.Model].(map[string]any)
+	m := modelAt(section, loc.Group, loc.Model)
 	return str(m["name"]), str(m["alias"])
 }
 
@@ -248,17 +330,16 @@ func resolveOAuth(section any, t Target) (Location, error) {
 // fieldParent returns the object holding the field's leaf key, or nil.
 func fieldParent(section any, loc Location, f Field, create bool) (map[string]any, string) {
 	var entry map[string]any
-	switch loc.Kind {
-	case KindOpenAI:
-		group := section.([]any)[loc.Group].(map[string]any)
-		entry = group["models"].([]any)[loc.Model].(map[string]any)
-	case KindOAuth:
+	switch {
+	case listShaped(loc.Kind):
+		entry = modelAt(section, loc.Group, loc.Model)
+	case loc.Kind == KindOAuth:
 		if loc.Entry < 0 {
 			return nil, ""
 		}
 		entry = section.(map[string]any)[loc.Channel].([]any)[loc.Entry].(map[string]any)
 	}
-	if f == FieldThinkingLevels {
+	if key, ok := thinkingKeys[f]; ok {
 		thinking, ok := entry["thinking"].(map[string]any)
 		if !ok {
 			if !create || (entry["thinking"] != nil) {
@@ -267,7 +348,7 @@ func fieldParent(section any, loc Location, f Field, create bool) (map[string]an
 			thinking = map[string]any{}
 			entry["thinking"] = thinking
 		}
-		return thinking, "levels"
+		return thinking, key
 	}
 	return entry, string(f)
 }
@@ -346,7 +427,7 @@ func Apply(kind Kind, section any, changes []Change) (any, []DiffEntry, error) {
 			}
 			parent, k := fieldParent(candidate, loc, c.Field, false)
 			delete(parent, k)
-			if c.Field == FieldThinkingLevels && len(parent) == 0 {
+			if thinkingKeys[c.Field] != "" && len(parent) == 0 {
 				removeEmptyThinking(candidate, loc)
 			}
 			if loc.Kind == KindOAuth {
@@ -372,6 +453,32 @@ func Apply(kind Kind, section any, changes []Change) (any, []DiffEntry, error) {
 		}
 		diff = append(diff, DiffEntry{c.Target, loc.Path, c.Field, oldOut, value})
 	}
+	// Fields are validated one by one above. The core uses a configured thinking
+	// object instead of the catalog profile (modelconfig.ResolveModelInfo), so a
+	// touched object must be usable on its own: levels, or a budget with max > 0
+	// and min <= max.
+	for _, c := range changes {
+		if _, isThinking := thinkingKeys[c.Field]; !isThinking {
+			continue
+		}
+		loc, err := Resolve(kind, candidate, c.Target)
+		if err != nil {
+			continue
+		}
+		thinking, _ := fieldParent(candidate, loc, FieldThinkingMin, false)
+		if thinking == nil {
+			continue
+		}
+		lo, okLo := toInt(thinking["min"])
+		hi, okHi := toInt(thinking["max"])
+		levels, _ := thinking["levels"].([]any)
+		switch {
+		case okLo && okHi && lo > hi:
+			return nil, nil, fmt.Errorf("%w: %s thinking.min exceeds thinking.max", ErrInvalid, loc.Path)
+		case len(levels) == 0 && (!okHi || hi <= 0):
+			return nil, nil, fmt.Errorf("%w: %s thinking needs reasoning levels or a budget maximum above 0; a configured thinking object replaces the catalog profile", ErrInvalid, loc.Path)
+		}
+	}
 	if err := verify(kind, section, candidate, changes); err != nil {
 		return nil, nil, err
 	}
@@ -379,8 +486,7 @@ func Apply(kind Kind, section any, changes []Change) (any, []DiffEntry, error) {
 }
 
 func removeEmptyThinking(section any, loc Location) {
-	entry := section.([]any)[loc.Group].(map[string]any)["models"].([]any)[loc.Model].(map[string]any)
-	delete(entry, "thinking")
+	delete(modelAt(section, loc.Group, loc.Model), "thinking")
 }
 
 // removeBareOAuthEntry drops an entry that only names the model, so undoing
@@ -437,7 +543,7 @@ func strip(kind Kind, tree any, c Change) {
 		return
 	}
 	delete(parent, key)
-	if c.Field == FieldThinkingLevels && len(parent) == 0 {
+	if thinkingKeys[c.Field] != "" && len(parent) == 0 {
 		removeEmptyThinking(tree, loc)
 	}
 	if loc.Kind == KindOAuth {
@@ -504,6 +610,18 @@ func normalizeValue(f Field, v any, del bool) (any, error) {
 			return nil, bad
 		}
 		return json.Number(fmt.Sprint(n)), nil
+	case FieldThinkingMin, FieldThinkingMax:
+		n, ok := toInt(v)
+		if !ok || n < 0 || n > 10_000_000 {
+			return nil, bad
+		}
+		return json.Number(fmt.Sprint(n)), nil
+	case FieldThinkingZero, FieldThinkingDynamic:
+		b, ok := v.(bool)
+		if !ok {
+			return nil, bad
+		}
+		return b, nil
 	case FieldDisplayName:
 		s, ok := v.(string)
 		if !ok || strings.TrimSpace(s) == "" || len(s) > 256 || strings.IndexFunc(s, unicode.IsControl) >= 0 {
@@ -550,7 +668,7 @@ func toInt(v any) (int64, bool) {
 // modality and level lists as case-insensitive sets.
 func Equal(f Field, a, b any) bool {
 	switch f {
-	case FieldContext:
+	case FieldContext, FieldThinkingMin, FieldThinkingMax:
 		x, ok1 := toInt(a)
 		y, ok2 := toInt(b)
 		return ok1 && ok2 && x == y

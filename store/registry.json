@@ -6,7 +6,7 @@
       "name": "Model Inspector",
       "description": "Inventories the models of all API-key and OAuth connections, compares config, vendor data (models.dev) and the core catalog side by side, and applies reviewed corrections (context length, display name, modalities, thinking levels) through the core config API. Includes config export and import.",
       "author": "TheHandsomeHans",
-      "version": "0.2.0",
+      "version": "0.3.0",
       "repository": "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector",
       "homepage": "https://github.com/TheHandsomeHans/cpa-plugin-model-inspector",
       "license": "MIT",

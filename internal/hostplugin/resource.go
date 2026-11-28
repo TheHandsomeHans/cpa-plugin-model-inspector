@@ -10,7 +10,7 @@ import (
 
 // The public resource is assembled exclusively from static, embedded files.
 //
-//go:embed resource.html resource.css resource.js
+//go:embed resource.html resource.css resource.js icon.svg
 var resourceFiles embed.FS
 
 func resourceContent() (string, string) {
@@ -31,6 +31,14 @@ func resourceContent() (string, string) {
 		sum := sha256.Sum256([]byte(s))
 		return "'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'"
 	}
+	// Inline SVG markup is part of the document, so the CSP needs no img-src.
+	icon := strings.TrimSpace(read("icon.svg"))
+	icon = strings.Replace(icon, `role="img"`, `aria-hidden="true" focusable="false"`, 1)
+	// HTML parsers place inline <svg> in the SVG namespace; the xmlns URL is not needed.
+	icon = strings.Replace(icon, ` xmlns="http://www.w3.org/2000/svg"`, "", 1)
+	// Inline ids share the page's namespace; prefix them so they cannot collide.
+	icon = strings.NewReplacer(`id="`, `id="mi-icon-`, `url(#`, `url(#mi-icon-`, `href="#`, `href="#mi-icon-`).Replace(icon)
+	html = strings.Replace(html, "<!-- EMBEDDED_ICON -->", icon, 1)
 	html = strings.Replace(html, "/* EMBEDDED_STYLE */", css, 1)
 	html = strings.Replace(html, "/* EMBEDDED_SCRIPT */", script, 1)
 	csp := "default-src 'none'; script-src " + hash(script) + "; style-src " + hash(css) + "; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'"

@@ -7,6 +7,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"strings"
 
 	"cpa-model-inspector/internal/configpatch"
 	"cpa-model-inspector/internal/matching"
@@ -33,8 +34,8 @@ type planTarget struct {
 	ModelID     string                 `json:"model_id"`
 	Path        string                 `json:"path,omitempty"`
 	Error       string                 `json:"error,omitempty"`
-	Upstream    string                 `json:"upstream,omitempty"` // openai: configured name behind an alias
-	Alias       string                 `json:"alias,omitempty"`    // openai: configured alias
+	Upstream    string                 `json:"upstream,omitempty"` // list sections: configured name behind an alias
+	Alias       string                 `json:"alias,omitempty"`    // list sections: configured alias
 	MatchID     string                 `json:"match_id"`           // ID that was matched against models.dev
 	MatchStatus matching.Status        `json:"match_status"`
 	Reference   *matching.Ref          `json:"reference,omitempty"`
@@ -43,17 +44,21 @@ type planTarget struct {
 	Proposals   []configpatch.Proposal `json:"proposals"`
 }
 
-// Warnings shown in every preview; they describe proven core behavior.
-var planWarnings = map[configpatch.Kind][]string{
-	configpatch.KindOpenAI: {
-		"The core replaces the whole api-keys.openai-compatibility list: comments inside it are lost and its keys are written in alphabetical order.",
-		"On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8.",
-	},
-	configpatch.KindOAuth: {
-		"The core replaces the whole oauth.settings map: comments inside it are lost and its keys are written in alphabetical order.",
-		"On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8.",
-	},
-}
+const reencodeWarning = "On every write the core re-encodes the config file: YAML anchors are expanded and a legacy layout is migrated to v8."
+
+// Warnings shown in every preview; they describe proven core behavior. The
+// map also lists the accepted section kinds.
+var planWarnings = func() map[configpatch.Kind][]string {
+	w := map[configpatch.Kind][]string{
+		configpatch.KindOpenAI: {"The core replaces the whole api-keys.openai-compatibility list: comments inside it are lost and its keys are written in alphabetical order.", reencodeWarning},
+		configpatch.KindOAuth:  {"The core replaces the whole oauth.settings map: comments inside it are lost and its keys are written in alphabetical order.", reencodeWarning},
+	}
+	for _, k := range configpatch.APIKeyKinds {
+		fam := strings.TrimSuffix(string(k), "-api-key")
+		w[k] = []string{"The core replaces the whole api-keys." + fam + " list: comments inside it are lost and its keys are written in alphabetical order.", reencodeWarning}
+	}
+	return w
+}()
 
 func planError(code int, kind, message string) managementResponse {
 	return jsonResponse(code, map[string]string{"error": kind, "message": message})
@@ -71,7 +76,7 @@ func (p *Plugin) planRequest(req managementRequest) managementResponse {
 	if dec.Decode(&r) != nil || dec.Decode(new(any)) != io.EOF {
 		return planError(http.StatusBadRequest, "invalid_request", "malformed request")
 	}
-	if r.Kind != configpatch.KindOpenAI && r.Kind != configpatch.KindOAuth {
+	if planWarnings[r.Kind] == nil {
 		return planError(http.StatusBadRequest, "invalid_request", "unknown section kind")
 	}
 	section, err := configpatch.Decode(r.Section)
@@ -178,8 +183,22 @@ func toPatchReference(r referenceResult) configpatch.Reference {
 		for _, o := range r.ReasoningOptions.Value {
 			ref.ReasoningKinds = append(ref.ReasoningKinds, o.Kind)
 		}
-		if len(r.ReasoningOptions.Value) == 1 && r.ReasoningOptions.Value[0].Values.Present {
-			ref.EffortValues = r.ReasoningOptions.Value[0].Values.Value
+		if len(r.ReasoningOptions.Value) == 1 {
+			o := r.ReasoningOptions.Value[0]
+			if o.Values.Present {
+				ref.EffortValues = o.Values.Value
+			}
+			// models.dev names the kind "budget_tokens".
+			if o.Kind == "budget" || o.Kind == "budget_tokens" {
+				if o.Min.Present {
+					v := o.Min.Value
+					ref.BudgetMin = &v
+				}
+				if o.Max.Present {
+					v := o.Max.Value
+					ref.BudgetMax = &v
+				}
+			}
 		}
 	}
 	return ref

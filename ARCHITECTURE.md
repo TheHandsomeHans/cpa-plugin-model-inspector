@@ -31,9 +31,9 @@ The host registry can return the model IDs registered per credential. A credenti
 For an alias, the page passes the upstream name as `match_id` to `/plan`, so vendor values are matched by the upstream ID. A provider alias (`models[].alias`) is resolved inside `/plan` itself.
 
 **Write path.** The plugin never reads or writes the core config itself. There is no `host.config.*` callback.
-1. The page reads a section (`api-keys/openai-compatibility` or `oauth/settings`) as **raw text** with its ETag. Parsing it as JSON could round large integers in unrelated fields.
+1. The page reads a section (`api-keys/openai-compatibility`, `api-keys/<family>` for Claude, Codex, Gemini, xAI and Meta API-key groups, or `oauth/settings`) as **raw text** with its ETag. A model whose provider has both API-key and OAuth credentials can be edited in either section; the page asks the plugin for both and prefers the one that holds the model. Parsing it as JSON could round large integers in unrelated fields.
 2. It posts the section to `POST /v0/management/model-inspector/plan`.
-3. `internal/configpatch` resolves the target exactly, derives proposals only from the plugin's own catalog and exact matches, and builds the candidate. Values typed by the user are checked against the same allowlists in the UI; the plugin checks their shape.
+3. `internal/configpatch` resolves the target exactly, derives proposals only from the plugin's own catalog and exact matches, and builds the candidate. Values typed by the user are checked against the same allowlists in the UI; the plugin checks their shape and ranges, and rejects a thinking budget whose minimum exceeds its maximum. For API-key groups, the target must be listed in exactly one group; the plugin never adds model entries, because a new entry changes routing.
 4. A semantic check removes the chosen fields from original and candidate and then requires both to be equal.
 5. The candidate comes back as an exact JSON string (`section_json`).
 6. The page writes with `PUT` and `If-Match`. The ETag covers the whole file, so with several sections the ETag of the previous write is the `If-Match` of the next.

@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.3.0
+
+- **Visual overhaul:** dark-first, colorful theme taken from the new icon (inline, ids namespaced), light theme via tokens. The header has a toolbar; provider tabs show counts and colored dots. Status badges are colored, and so is the top edge of each card.
+- **Fluid layout:** the page uses the full window width. The three cards fill it side by side and share one row grid (CSS subgrid), so each field lines up across Current, Vendor and Core catalog; on narrow windows the cards stack.
+- **Dropdown grouped by provider** (`<optgroup>`). Each option names model, provider and match status, and the model header shows provider, auth kind and alias badges.
+- **Full settings form** in the Current card, sectioned like a model editor (Basics, Input & output types, Reasoning, Capabilities):
+  - display name and context window;
+  - input/output types and reasoning levels as toggle chips;
+  - thinking budget min/max with "can be turned off (0)" and "dynamic (-1)" switches;
+  - "Use all vendor values" and "Reset form".
+- **More writable config:**
+  - Models in Claude, Codex, Gemini, xAI and Meta API-key groups (`api-keys.<family>[].models[]`): display name, context window, reasoning levels and thinking budget.
+  - OpenAI-compatible models also get the thinking budget.
+  - If a provider has API-key and OAuth credentials, the card switches between both config targets.
+  - The core replaces the catalog thinking profile with a configured `thinking` object (no merge). The first thinking edit therefore also copies the remaining core catalog values. The plugin rejects a thinking object without levels and without a budget maximum above 0, and one whose minimum exceeds its maximum.
+- **All values visible:** fields the core cannot store for a model (for example everything but the context window for OAuth) now show the core default that applies and the reason, instead of an empty dash. Vendor and core cards show reasoning levels and budgets, modalities and capabilities.
+- A superseded model selection stops issuing requests.
+- The integration test edits a Claude API-key group on a real core.
+
 ## 0.2.0
 
 - **Comparison view:** pick a model (one entry per provider and model) from a filtered dropdown with prev/next buttons. Three cards sit side by side in a horizontally scrollable strip: Current (config), Vendor (models.dev) and Core catalog (`routing/model-definitions/<channel>`, the values the core applies when the config sets none). The long model list is gone; the credentials list moved into a collapsible section.

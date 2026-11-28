@@ -293,3 +293,194 @@ func TestPropose(t *testing.T) {
 		t.Fatalf("oauth: %+v", ps)
 	}
 }
+
+// Shaped like GET /v8/management/config/api-keys/claude; values are synthetic.
+const claudeSection = `[
+ {"api-key": "SENTINEL-CLAUDE-1", "base-url": "https://example.invalid", "prefix": "team",
+  "models": [{"name": "c-up", "alias": "c1", "x-unknown": true, "thinking": {"levels": ["low"]}}, {"name": "c2"}]},
+ {"api-key": "SENTINEL-CLAUDE-2", "models": [{"name": "shared"}, {"name": "c3"}]},
+ {"api-key": "SENTINEL-CLAUDE-3", "models": [{"name": "shared"}, {"name": "dup"}, {"name": "x", "alias": "dup"}]}
+]`
+
+func claude(model string) Target { return Target{Provider: "Claude", ModelID: model} }
+
+func TestResolveAPIKeyFamily(t *testing.T) {
+	s := decode(t, claudeSection)
+	for _, tc := range []struct {
+		target  Target
+		wantErr error
+		path    string
+		errPart string
+	}{
+		{claude("c1"), nil, "api-keys.claude[0].models[alias=c1]", ""},
+		{claude("team/c1"), nil, "api-keys.claude[0].models[alias=c1]", ""},
+		{claude("c3"), nil, "api-keys.claude[1].models[name=c3]", ""},
+		{claude("c-up"), ErrNotFound, "", "adding one would change routing"},
+		{claude("team/c3"), ErrNotFound, "", ""}, // prefix belongs to group 0 only
+		{claude("shared"), ErrAmbiguous, "", "several groups"},
+		{claude("dup"), ErrAmbiguous, "", "several models"},
+		{Target{Provider: "codex", ModelID: "c1"}, ErrNotFound, "", ""},
+	} {
+		loc, err := Resolve(KindClaude, s, tc.target)
+		if tc.wantErr != nil {
+			if !errors.Is(err, tc.wantErr) || !strings.Contains(err.Error(), tc.errPart) {
+				t.Fatalf("%v: got %v", tc.target, err)
+			}
+			continue
+		}
+		if err != nil || loc.Path != tc.path || loc.Kind != KindClaude {
+			t.Fatalf("%v: %+v %v", tc.target, loc, err)
+		}
+	}
+	loc, _ := Resolve(KindClaude, s, claude("c1"))
+	if name, alias := ModelNames(s, loc); name != "c-up" || alias != "c1" {
+		t.Fatalf("model names: %q %q", name, alias)
+	}
+	if _, err := Resolve(KindXAI, decode(t, `{}`), Target{Provider: "xai", ModelID: "m"}); !errors.Is(err, ErrInvalid) {
+		t.Fatal("object accepted as family list")
+	}
+	if _, err := Resolve(KindGemini, decode(t, `[{"models":[{"name":"g"}]}]`), Target{Provider: "gemini", ModelID: "g"}); err != nil {
+		t.Fatalf("gemini: %v", err)
+	}
+}
+
+func TestApplyAPIKeyFamily(t *testing.T) {
+	s := decode(t, claudeSection)
+	before := clone(s)
+	cand, diff, err := Apply(KindClaude, s, []Change{
+		{Target: claude("c1"), Field: FieldThinkingMin, Value: json.Number("0")},
+		{Target: claude("c1"), Field: FieldThinkingDynamic, Value: true},
+		{Target: claude("c2"), Field: FieldThinkingMax, Value: json.Number("32000")},
+		{Target: claude("c3"), Field: FieldContext, Value: 200000},
+	})
+	if err != nil || len(diff) != 4 {
+		t.Fatalf("%+v %v", diff, err)
+	}
+	raw, _ := json.Marshal(cand)
+	out := string(raw)
+	for _, want := range []string{`"SENTINEL-CLAUDE-1"`, `"SENTINEL-CLAUDE-2"`, `"SENTINEL-CLAUDE-3"`, `"x-unknown":true`, `"thinking":{"dynamic-allowed":true,"levels":["low"],"min":0}`, `"thinking":{"max":32000}`, `"max-context-length":200000`} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %s in %s", want, out)
+		}
+	}
+	// Deleting the only thinking key removes the empty thinking object.
+	undone, _, err := Apply(KindClaude, cand, []Change{
+		{Target: claude("c1"), Field: FieldThinkingMin, Delete: true, Expect: 0},
+		{Target: claude("c1"), Field: FieldThinkingDynamic, Delete: true, Expect: true},
+		{Target: claude("c2"), Field: FieldThinkingMax, Delete: true, Expect: 32000},
+		{Target: claude("c3"), Field: FieldContext, Delete: true},
+	})
+	if err != nil || !reflect.DeepEqual(undone, before) {
+		raw, _ := json.Marshal(undone)
+		t.Fatalf("undo: %v %s", err, raw)
+	}
+	if _, _, err := Apply(KindClaude, s, []Change{{Target: claude("c1"), Field: FieldInputModalities, Value: []any{"text"}}}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("modalities accepted for family: %v", err)
+	}
+	tampered := clone(cand)
+	tampered.([]any)[0].(map[string]any)["api-key"] = "changed"
+	if err := verify(KindClaude, s, tampered, []Change{{Target: claude("c1"), Field: FieldThinkingMin}}); !errors.Is(err, ErrUnexpectedDif) {
+		t.Fatal("changed key not detected")
+	}
+}
+
+func TestThinkingBudgetMinNotAboveMax(t *testing.T) {
+	s := decode(t, openAISection)
+	bad := []Change{{Target: openai("m1"), Field: FieldThinkingMin, Value: 32000}, {Target: openai("m1"), Field: FieldThinkingMax, Value: 10}}
+	if _, _, err := Apply(KindOpenAI, s, bad); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("min > max accepted: %v", err)
+	}
+	good := []Change{{Target: openai("m1"), Field: FieldThinkingMin, Value: 10}, {Target: openai("m1"), Field: FieldThinkingMax, Value: 32000}}
+	if _, _, err := Apply(KindOpenAI, s, good); err != nil {
+		t.Fatalf("valid budget rejected: %v", err)
+	}
+	// A configured thinking object replaces the catalog profile in the core, so a
+	// lone flag or a zero maximum would leave the model with a 0..0 budget.
+	for _, partial := range [][]Change{
+		{{Target: openai("m1"), Field: FieldThinkingZero, Value: true}},
+		{{Target: openai("m1"), Field: FieldThinkingMin, Value: 10}},
+		{{Target: openai("m1"), Field: FieldThinkingMax, Value: 0}},
+	} {
+		if _, _, err := Apply(KindOpenAI, s, partial); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("unusable thinking object accepted: %+v (%v)", partial, err)
+		}
+	}
+	withLevels := []Change{{Target: openai("m1"), Field: FieldThinkingLevels, Value: []any{"low", "high"}}, {Target: openai("m1"), Field: FieldThinkingZero, Value: true}}
+	if _, _, err := Apply(KindOpenAI, s, withLevels); err != nil {
+		t.Fatalf("levels with a flag rejected: %v", err)
+	}
+}
+
+func TestThinkingValueValidation(t *testing.T) {
+	s := decode(t, openAISection)
+	for _, c := range []Change{
+		{Target: openai("m1"), Field: FieldThinkingMin, Value: -1},
+		{Target: openai("m1"), Field: FieldThinkingMax, Value: 10_000_001},
+		{Target: openai("m1"), Field: FieldThinkingMax, Value: 1.5},
+		{Target: openai("m1"), Field: FieldThinkingMax, Value: "100"},
+		{Target: openai("m1"), Field: FieldThinkingZero, Value: "true"},
+		{Target: openai("m1"), Field: FieldThinkingZero, Value: 1},
+		{Target: openai("m1"), Field: FieldThinkingDynamic, Value: nil},
+	} {
+		if _, _, err := Apply(KindOpenAI, s, []Change{c}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("%+v accepted: %v", c, err)
+		}
+	}
+	// m3 already has thinking.min = 1; equal ints are a no-op.
+	_, diff, err := Apply(KindOpenAI, s, []Change{{Target: openai("m3"), Field: FieldThinkingMin, Value: 1.0}, {Target: openai("m3"), Field: FieldThinkingZero, Value: false}})
+	if err != nil || len(diff) != 1 || diff[0].Field != FieldThinkingZero {
+		t.Fatalf("%+v %v", diff, err)
+	}
+	if n := len(Fields(KindOpenAI)); n != 9 {
+		t.Fatalf("openai fields: %d", n)
+	}
+	for _, k := range APIKeyKinds {
+		if n := len(Fields(k)); n != 7 {
+			t.Fatalf("%s fields: %d", k, n)
+		}
+	}
+}
+
+func TestProposeBudget(t *testing.T) {
+	s := decode(t, claudeSection)
+	loc, _ := Resolve(KindClaude, s, claude("c2"))
+	got := func(ref Reference) map[Field]Proposal {
+		out := map[Field]Proposal{}
+		for _, p := range Propose(KindClaude, s, loc, ref) {
+			out[p.Field] = p
+		}
+		return out
+	}
+	ps := got(Reference{Reasoning: boolp(true), ReasoningKinds: []string{"budget_tokens"}, BudgetMin: i64(1024), BudgetMax: i64(32000)})
+	if p := ps[FieldThinkingMin]; p.Status != StatusMissing || p.Proposed != int64(1024) {
+		t.Fatalf("min: %+v", p)
+	}
+	if p := ps[FieldThinkingMax]; p.Status != StatusMissing || p.Proposed != int64(32000) {
+		t.Fatalf("max: %+v", p)
+	}
+	for _, f := range []Field{FieldThinkingZero, FieldThinkingDynamic} {
+		if p := ps[f]; p.Status != StatusUnavailable || p.Reason != "not stated by models.dev" {
+			t.Fatalf("%s: %+v", f, p)
+		}
+	}
+	if _, ok := ps[FieldInputModalities]; ok || len(ps) != 7 {
+		t.Fatalf("family fields: %+v", ps)
+	}
+	for _, r := range []Reference{
+		{ReasoningKinds: []string{"effort"}, BudgetMin: i64(1), BudgetMax: i64(2)},
+		{ReasoningKinds: []string{"budget_tokens", "toggle"}, BudgetMin: i64(1), BudgetMax: i64(2)},
+		{ReasoningKinds: []string{"budget"}, BudgetMin: i64(5), BudgetMax: i64(2)},
+		{ReasoningKinds: []string{"budget"}, BudgetMin: i64(1), BudgetMax: i64(10_000_001)},
+		{ReasoningKinds: []string{"budget"}},
+	} {
+		ps := got(r)
+		if ps[FieldThinkingMax].Status != StatusUnavailable {
+			t.Fatalf("max from %+v: %+v", r, ps[FieldThinkingMax])
+		}
+		if r.BudgetMin == nil || *r.BudgetMin != 1 || r.ReasoningKinds[0] != "budget" {
+			if ps[FieldThinkingMin].Status != StatusUnavailable {
+				t.Fatalf("min from %+v: %+v", r, ps[FieldThinkingMin])
+			}
+		}
+	}
+}

@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-label="Model Inspector: three model cards with magnifying glass">
+  <defs>
+    <linearGradient id="rim" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#00f5d4"/><stop offset=".48" stop-color="#2975ff"/><stop offset="1" stop-color="#ae36fa"/></linearGradient>
+    <linearGradient id="bg" x2=".9" y2="1"><stop stop-color="#071e3e"/><stop offset="1" stop-color="#1d104b"/></linearGradient>
+    <linearGradient id="blue" x2=".7" y2="1"><stop stop-color="#174f9a"/><stop offset="1" stop-color="#102353"/></linearGradient>
+    <linearGradient id="purple" x2=".7" y2="1"><stop stop-color="#5131a6"/><stop offset="1" stop-color="#24175b"/></linearGradient>
+    <linearGradient id="teal" x2=".8" y2="1"><stop stop-color="#008c99"/><stop offset=".55" stop-color="#063653"/><stop offset="1" stop-color="#09234b"/></linearGradient>
+    <linearGradient id="metal" x2=".7" y2="1"><stop stop-color="#fff"/><stop offset=".5" stop-color="#d5edff"/><stop offset="1" stop-color="#83acd9"/></linearGradient>
+    <linearGradient id="handle" x2="1" y2=".7"><stop stop-color="#b65bff"/><stop offset=".5" stop-color="#7337f1"/><stop offset="1" stop-color="#3e20a5"/></linearGradient>
+    <radialGradient id="lens" cx=".28" cy=".2" r=".95"><stop stop-color="#10bfc3"/><stop offset=".52" stop-color="#084364"/><stop offset="1" stop-color="#10234f"/></radialGradient>
+    <g id="network" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M0 0 10-7 20 0 10 8 0 0V14L10 8 21 16 10 23 0 14M10-7V23M20 0 21 16" opacity=".8"/>
+      <g fill="currentColor" stroke="none"><circle r="3.4"/><circle cx="10" cy="-7" r="3.4"/><circle cx="20" r="3.4"/><circle cy="14" r="3.4"/><circle cx="10" cy="8" r="3.4"/><circle cx="21" cy="16" r="3.4"/><circle cx="10" cy="23" r="3.4"/></g>
+    </g>
+  </defs>
+  <circle cx="128" cy="128" r="121" fill="url(#bg)" stroke="url(#rim)" stroke-width="6"/>
+  <path d="M57 75V63Q57 53 67 53H79M177 53H189Q199 53 199 63V75M57 190V202Q57 212 67 212H79M177 212H189Q199 212 199 202V190" fill="none" stroke="#00e9d8" stroke-width="5.5" stroke-linecap="round"/>
+  <!-- Three model cards, arranged horizontally -->
+  <g transform="translate(31 85)">
+    <rect width="67" height="96" rx="13" fill="url(#blue)" stroke="#359cf9" stroke-width="4"/>
+    <use href="#network" transform="translate(15 30) scale(1.45)" color="#59c7ff"/>
+    <rect x="9" y="67" width="45" height="6" rx="3" fill="#239dff"/><rect x="9" y="79" width="36" height="5" rx="2.5" fill="#76b8f0" opacity=".65"/>
+  </g>
+  <g transform="translate(158 85)">
+    <rect width="67" height="96" rx="13" fill="url(#purple)" stroke="#a95afa" stroke-width="4"/>
+    <use href="#network" transform="translate(20 30) scale(1.45)" color="#cc8aff"/>
+    <rect x="12" y="67" width="45" height="6" rx="3" fill="#a452ff"/><rect x="20" y="79" width="36" height="5" rx="2.5" fill="#ba9aff" opacity=".65"/>
+  </g>
+  <rect x="84" y="70" width="88" height="120" rx="15" fill="url(#teal)" stroke="#00e6d5" stroke-width="5"/>
+  <!-- Magnifier handle behind lens -->
+  <path d="M155 161L192 211" stroke="#07152e" stroke-width="23" stroke-linecap="round"/>
+  <path d="M155 161L192 211" stroke="url(#metal)" stroke-width="15" stroke-linecap="round"/>
+  <path d="M173 185L194 214" stroke="#07152e" stroke-width="29" stroke-linecap="round"/>
+  <path d="M173 185L194 214" stroke="url(#handle)" stroke-width="23" stroke-linecap="round"/>
+  <!-- Central inspected model -->
+  <circle cx="128" cy="123" r="54" fill="url(#lens)" stroke="#07152e" stroke-width="4"/>
+  <circle cx="128" cy="123" r="49" fill="none" stroke="url(#metal)" stroke-width="8"/>
+  <circle cx="128" cy="123" r="44.5" fill="none" stroke="#071e3e" stroke-width="2"/>
+  <g fill="none" stroke="#a5eaff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M104 113 128 101 152 113 128 123 104 113 128 143 152 113M104 131 128 101M104 131 128 123 152 131 128 101V143L104 131M128 143 152 131"/>
+  </g>
+  <g fill="#00eccc"><circle cx="104" cy="113" r="5.4"/><circle cx="104" cy="131" r="5.4"/></g>
+  <g fill="#c5f5ff"><circle cx="128" cy="101" r="5.8"/><circle cx="128" cy="123" r="5.8"/><circle cx="128" cy="143" r="5.8"/></g>
+  <g fill="#bd73ff"><circle cx="152" cy="113" r="5.4"/><circle cx="152" cy="131" r="5.4"/></g>
+  <rect x="104" y="153" width="48" height="6" rx="3" fill="#00efdc"/>
+  <path d="M98 99Q109 85 128 84" fill="none" stroke="#d6ffff" stroke-width="4.5" stroke-linecap="round" opacity=".8"/>
+</svg>

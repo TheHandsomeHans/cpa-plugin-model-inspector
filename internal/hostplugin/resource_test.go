@@ -5,10 +5,30 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"os"
 	"os/exec"
 	"strings"
 	"testing"
 )
+
+// The page embeds the repository icon inline; the two copies must not drift.
+func TestResourceEmbedsRepositoryIcon(t *testing.T) {
+	root, err := os.ReadFile("../../icon.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := resourceFiles.ReadFile("icon.svg")
+	if err != nil || string(local) != string(root) {
+		t.Fatal("internal/hostplugin/icon.svg differs from icon.svg in the repository root")
+	}
+	html, _ := resourceContent()
+	if strings.Contains(html, "EMBEDDED_ICON") || !strings.Contains(html, `<svg viewBox="0 0 256 256"`) || !strings.Contains(html, `aria-hidden="true"`) {
+		t.Fatal("icon not embedded inline")
+	}
+	if !strings.Contains(html, `id="mi-icon-bg"`) || !strings.Contains(html, `url(#mi-icon-bg)`) || !strings.Contains(html, `href="#mi-icon-network"`) || strings.Contains(html, `url(#bg)`) {
+		t.Fatal("icon ids are not namespaced")
+	}
+}
 
 func TestResourceStaticAndCSP(t *testing.T) {
 	calls := 0

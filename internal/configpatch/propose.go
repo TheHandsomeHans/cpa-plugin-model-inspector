@@ -17,6 +17,10 @@ type Reference struct {
 	// are the values of the effort option when exactly one exists.
 	ReasoningKinds []string
 	EffortValues   []string
+	// BudgetMin and BudgetMax are the bounds of the only reasoning option
+	// when it is budget-based.
+	BudgetMin *int64
+	BudgetMax *int64
 }
 
 type Status string
@@ -109,8 +113,29 @@ func derive(f Field, ref Reference) (any, string) {
 			}
 		}
 		return out, ""
+	case FieldThinkingMin:
+		return budget(ref, ref.BudgetMin)
+	case FieldThinkingMax:
+		return budget(ref, ref.BudgetMax)
+	case FieldThinkingZero, FieldThinkingDynamic:
+		return nil, "not stated by models.dev"
 	}
 	return nil, "not supported"
+}
+
+// budget returns one bound of a single budget reasoning option. models.dev
+// names the kind "budget_tokens"; "budget" is accepted as well.
+func budget(ref Reference, v *int64) (any, string) {
+	if len(ref.ReasoningKinds) != 1 || (ref.ReasoningKinds[0] != "budget" && ref.ReasoningKinds[0] != "budget_tokens") {
+		return nil, "models.dev has no single budget option"
+	}
+	if v == nil || *v < 0 || *v > 10_000_000 {
+		return nil, "models.dev lists no usable budget bound"
+	}
+	if ref.BudgetMin != nil && ref.BudgetMax != nil && *ref.BudgetMin > *ref.BudgetMax {
+		return nil, "models.dev budget minimum exceeds its maximum"
+	}
+	return *v, ""
 }
 
 func modalities(values []string) (any, string) {

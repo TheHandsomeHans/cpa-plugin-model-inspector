@@ -2,24 +2,26 @@
 
 A native CLIProxyAPI plugin for EasyCLIProxyAPI. It lists the models of every API-key and OAuth connection, compares them with vendor data (models.dev) and with the core's own model catalog, and writes corrected metadata into the core config after a preview you confirm.
 
-**Status:** 0.2.0; in use on a real installation since 0.1.0. Write path, runtime effect and undo are verified against an isolated test core; see [TEST_REPORT.md](TEST_REPORT.md) for the open acceptance gaps.
+**Status:** 0.3.0; in use on a real installation since 0.1.0. Write path, runtime effect and undo are verified against an isolated test core; see [TEST_REPORT.md](TEST_REPORT.md) for the open acceptance gaps.
 
 ## Features
 
 - **Inventory** of host-reported credentials and model IDs, split by credential and, where the host says so, by OAuth or API key. Credential IDs are pseudonyms valid for the plugin's lifetime. Unknown data stays `unknown`.
-- **Comparison view.** Pick a model (one entry per provider and model) from a dropdown with filters and prev/next buttons. Three cards sit side by side in a horizontally scrollable strip:
-  - **Current:** the config value, or "not set" with the core default.
-  - **Vendor:** models.dev, with its source.
+- **Comparison view.** Pick a model from provider tabs (with counts) and a dropdown grouped by provider, with search, auth and match filters and prev/next buttons. Three cards fill the window side by side and share one row grid, so each field lines up; on narrow windows they stack:
+  - **Current:** a settings form for the config entry, or "not set" with the core default; fields the core cannot store show the value that applies and why.
+  - **Vendor:** models.dev, with its source, including reasoning levels or budget and capabilities.
   - **Core catalog:** the core's model definitions (router-for-me `models.json`), which apply when the config sets no value.
 - **Alias detection:** native ID, provider alias (`models[].alias`) or global OAuth alias (`oauth.model-alias`). For an alias, vendor and core values are looked up by the upstream name.
 - **Automatic models.dev matching.** When the page opens, the public catalog is downloaded at most once per 24 hours (memory cache, no credentials sent).
   - A model counts as matched only if exactly one first-party provider (anthropic, openai, google, xai, mistral, …) lists the identical ID. The same ID up to letter case also counts, shown as its own rule.
   - Everything else (several first parties, prefix/suffix variants, third-party hosts) is a suggestion only.
-- **Editing in place.** Editable fields in the *Current* card:
-  - OpenAI-compatible models: `max-context-length`, `display-name`, input/output modalities, `thinking.levels`.
-  - OAuth channels: `oauth.settings.<channel>` `max-context-length`.
+- **Editing in place.** The core config schema decides what is writable:
+  - OpenAI-compatible models: `display-name`, `max-context-length`, input/output modalities, `thinking.levels`, and the thinking budget (`thinking.min`, `thinking.max`, `zero-allowed`, `dynamic-allowed`).
+  - Models listed in Claude, Codex, Gemini, xAI or Meta API-key groups (`api-keys.<family>[].models[]`): `display-name`, `max-context-length`, `thinking.levels` and the thinking budget. A model listed in several groups, or in none, is not editable; adding a model entry would change routing.
+  - OAuth channels: `oauth.settings.<channel>` `max-context-length` only.
+  - If a model can be edited both in an API-key group and in OAuth settings, the card offers both.
 
-  Every edit is queued automatically. The old value appears struck through in red, and each field can be reverted. The output limit stays read-only because the core has no field for it.
+  Modalities and reasoning levels are toggle chips limited to the values the core understands. Every edit is queued automatically. The old value appears struck through in red, and each field can be reverted. "Use all vendor values" and "Reset form" act on the whole model. Output limits and capabilities stay read-only because the core has no per-model field for them.
 - **Reviewed writes:**
   1. The page reads the section with its ETag.
   2. The plugin route `/plan` builds the candidate and verifies that nothing but the chosen fields changes.
@@ -53,6 +55,7 @@ Native plugins run inside the core process; a faulty plugin can affect it. Integ
 - Model Meta Sync is detected and blocked, not coordinated.
 - The history lives only as long as the page session.
 - The picker label shows the match of the exposed ID. For an alias, the card header shows the match of the upstream name.
+- If both reasoning levels and a budget are set, the core uses the levels.
 
 ## Build and test
 

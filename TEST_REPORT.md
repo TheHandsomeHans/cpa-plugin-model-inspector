@@ -81,6 +81,40 @@ As of 28 November 2026. This report separates unit tests, native ABI tests with 
 
   See [docs/plugin-conformance.md](docs/plugin-conformance.md).
 
+### 0.3.0 (28 November 2026)
+- **Backend:**
+  - New kinds `claude|codex|gemini|xai|meta-api-key` and fields `thinking.min|max|zero-allowed|dynamic-allowed`, with Go tests:
+    - resolve: single, prefix, not found, ambiguous across or within groups, wrong provider;
+    - apply touches only the selected fields; sentinel keys and unknown fields are kept;
+    - undo removes an empty thinking object; a changed key is detected; modalities are rejected for families;
+    - int/bool validation; min > max is rejected;
+    - budget proposal only from exactly one models.dev budget option.
+  - `/plan` with `claude-api-key` echoes the key only inside `section_json`.
+- **JS tests:**
+  - Optgroup picker and provider tabs with counts.
+  - Core defaults and reasons appear for non-writable fields (OAuth); section titles are present.
+  - A Claude pair with API-key and OAuth credentials: both sections are proposed, the API-key group is preferred, and the switch to OAuth leaves only the context editable.
+  - Budget range check, the dynamic switch removes a configured `true`, "Use all vendor values" queues 6 fields, and "Reset form" clears them.
+  - A superseded selection issues no further requests.
+  - No sentinel keys in the DOM.
+- **Built-in browser** against the fixture (real plugin code, simulated config API including `api-keys/claude`):
+  - 1440 px: three columns, all rows at identical heights in the three cards.
+  - 375 px, light theme: no horizontal page scroll.
+  - Real clicks: thinking budget max 48000, reasoning level "high", dynamic switch off; then preview (`api-keys.claude[0]…`), apply, "Saved and read back". The written section kept its key.
+- **Copy of the installed core** (`test-isolated-core.ps1 -AllowUnknownApiKeyKind`, Exit 0):
+  - The test creates a Claude group through the config API.
+  - `/plan` applies 5 changes: display name, context 222222, thinking min 1024 / max 24000, zero-allowed. The core accepts the `PUT`; values are read back, the key is unchanged and the OpenAI-compatible section is untouched.
+  - The runtime context for `claude-synthetic-alias` is observed via `/v1beta/models`.
+  - A first run failed on a PowerShell precedence bug in the test's own change list (the comma binds tighter than `+`); it was fixed in the script.
+- Final build `dist/build-0.3.0` (DLL SHA-256 `9b26d8f88c29b09681efb4b7ddf7694fa696674183464b6ebe26c46c25865094`), package `dist/release-0.3.0` (ZIP SHA-256 `84257e6e413fafdf2a98cdd8fb2d9475026db3e14373e8e96e4906508538f644`). `go test -race`, `go vet`, gofmt, JS tests and `test-store-install.ps1` passed. `test-isolated-core.ps1` passed on both the installed-core copy and the opt-in test core, each Exit 0 and each including the Claude group edit.
+- **Reviews:**
+  - An independent security review found no serious issue. Its two low findings were fixed: the min ≤ max check and namespaced icon ids.
+  - An independent code review found one high-severity issue, confirmed in core v8.1.8 `modelconfig.ResolveModelInfo`: a configured `thinking` object replaces the catalog profile instead of merging with it. Writing a single thinking field would therefore drop the model's other thinking values. Fixes:
+    - The first thinking edit (or "Use all vendor values") also queues the remaining core catalog values, labelled "copied from core catalog".
+    - The plugin rejects a resulting thinking object without levels and without a budget maximum above 0, and one with min > max. Go and JS tests cover both, and a click test wrote `{min 1024, max 40000, zero-allowed}` for a model without prior thinking config.
+    - Further fixes from that review: vendor budgets use the models.dev kind `budget_tokens` (previously shown as "—"); a section chosen while loading is no longer overridden; an explicit `false` is shown as configured.
+    - Accepted as is: "Queue missing vendor values" queues the context window for both API-key and OAuth sections of a mixed pair; the preview lists both sections.
+
 ## Acceptance criteria A01–A20
 
 | ID | Status | Evidence / remaining gap |

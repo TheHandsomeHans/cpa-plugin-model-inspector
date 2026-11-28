@@ -3,57 +3,63 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light dark">
+<meta name="color-scheme" content="dark light">
 <title>Model Inspector</title>
 <style>/* EMBEDDED_STYLE */</style>
 </head>
 <body>
-<main>
-<header><div><p class="eyebrow">MODELS · VENDOR DATA · REVIEWED CONFIG CHANGES</p><h1>Model Inspector</h1><p>Compare each model's config with vendor and core catalog values. The config changes only after a preview you confirm.</p></div><div class="actions"><button id="refresh" type="button">Refresh inventory</button> <button id="catalog-refresh" type="button">Reload models.dev catalog</button><p id="catalog-status" role="status" aria-live="polite">models.dev catalog: not loaded.</p></div></header>
-<div id="key-box" class="notice" hidden><label>Management key (kept only while this page is open)<input id="key-input" type="password" autocomplete="off"></label> <button id="key-submit" type="button">Use key</button></div>
-<section aria-labelledby="config-title" class="notice toolbar">
-<h2 id="config-title">Config</h2>
-<div class="actions"><button id="backup" type="button">Export config (contains keys)</button> <label class="file">Import config<input id="import-file" type="file" accept=".yaml,.yml,application/yaml,text/yaml"></label> <span class="sep"></span> <button id="preview" type="button">Review &amp; apply changes</button> <button id="queue-missing" type="button">Queue missing vendor values (filtered models)</button> <button id="clear-pending" type="button">Discard all changes</button></div>
-<p id="pending-status" role="status" aria-live="polite">No pending changes.</p>
-<div id="import-panel" hidden><div id="import-summary"></div><label class="check"><input id="import-backup" type="checkbox" checked> Download the current config before replacing it</label><div class="actions"><button id="import-confirm" type="button" disabled>Replace config with this file</button> <button id="import-cancel" type="button">Cancel import</button></div></div>
-<div id="preview-result"></div>
-<div class="actions"><button id="apply" type="button" disabled>Apply previewed changes</button></div>
-<p id="apply-status" role="status" aria-live="polite"></p>
-</section>
-<p id="status" role="status" aria-live="polite">Loading inventory…</p>
-<section aria-labelledby="model-title">
-<h2 id="model-title">Model</h2>
-<div class="filters">
-<label>Search model or provider<input id="search" type="search" autocomplete="off" placeholder="Search"></label>
-<label>Provider<select id="provider"><option value="">All providers</option></select></label>
-<label>Authentication<select id="kind"><option value="">All types</option><option value="oauth">OAuth</option><option value="api_key">API key</option><option value="unknown">Unknown</option></select></label>
-<label>models.dev match<select id="match"><option value="">All match states</option><option value="exact">Matched</option><option value="ambiguous">Ambiguous</option><option value="candidate">Suggestion only</option><option value="not_found">No entry</option><option value="pending">Not yet matched</option></select></label>
+<main class="app">
+<header class="top">
+<div class="brand"><span class="logo"><!-- EMBEDDED_ICON --></span><div><h1>Model Inspector</h1><p class="sub">Compare config, vendor data and core catalog per model, then apply reviewed changes.</p></div></div>
+<div class="toolbar">
+<button id="refresh" type="button" class="btn">↻ Refresh</button>
+<button id="catalog-refresh" type="button" class="btn">⟳ models.dev</button>
+<button id="backup" type="button" class="btn">⤓ Export config</button>
+<label class="btn file">⤒ Import config<input id="import-file" type="file" accept=".yaml,.yml,application/yaml,text/yaml"></label>
 </div>
-<div class="picker"><button id="prev" type="button" aria-label="Previous model">‹</button><label>Model<select id="model-select"></select></label><button id="next" type="button" aria-label="Next model">›</button></div>
-<p id="result-count" aria-live="polite"></p>
-<div id="model-info"></div>
-<div id="strip" class="strip" tabindex="0" aria-label="Comparison: current config, vendor, core catalog"></div>
-</section>
-<section aria-labelledby="changes-title">
-<h2 id="changes-title">Pending changes</h2>
-<ul id="pending"></ul>
+</header>
+<p id="catalog-status" class="statusline" role="status" aria-live="polite">models.dev catalog: not loaded.</p>
+<div id="key-box" class="panel warn" hidden><label>Management key (kept only while this page is open)<input id="key-input" type="password" autocomplete="off"></label> <button id="key-submit" type="button" class="btn primary">Use key</button></div>
+<section class="panel changes" aria-labelledby="changes-title">
+<div class="changes-head"><h2 id="changes-title">Changes</h2><span id="pending-status" class="pill" role="status" aria-live="polite">No pending changes.</span>
+<div class="toolbar"><button id="preview" type="button" class="btn primary">Review &amp; apply</button> <button id="queue-missing" type="button" class="btn">Queue missing vendor values</button> <button id="clear-pending" type="button" class="btn ghost">Discard all</button></div></div>
+<div id="import-panel" class="subpanel" hidden><div id="import-summary"></div><label class="check"><input id="import-backup" type="checkbox" checked> Download the current config before replacing it</label><div class="toolbar"><button id="import-confirm" type="button" class="btn danger" disabled>Replace config with this file</button> <button id="import-cancel" type="button" class="btn ghost">Cancel import</button></div></div>
+<div id="preview-result"></div>
+<div class="toolbar"><button id="apply" type="button" class="btn primary" disabled>Apply previewed changes</button></div>
+<p id="apply-status" class="statusline" role="status" aria-live="polite"></p>
+<details class="fold"><summary>Pending list and session history</summary>
+<ul id="pending" class="list"></ul>
 <h3>Changes in this session</h3>
-<ul id="history"></ul>
-<button id="export-history" type="button">Export history (JSON)</button>
+<ul id="history" class="list"></ul>
+<button id="export-history" type="button" class="btn ghost">Export history (JSON)</button>
+</details>
 </section>
-<details class="notice"><summary>Inventory summary and credentials</summary>
+<p id="status" class="statusline strong" role="status" aria-live="polite">Loading inventory…</p>
+<section aria-labelledby="model-title" class="models">
+<div class="filterbar">
+<div id="provider-tabs" class="tabs" role="tablist" aria-label="Providers"></div>
+<label class="search"><span class="sr">Search model or provider</span><input id="search" type="search" autocomplete="off" placeholder="Search models or providers"></label>
+<label class="compact">Auth<select id="kind"><option value="">All</option><option value="oauth">OAuth</option><option value="api_key">API key</option><option value="unknown">Unknown</option></select></label>
+<label class="compact">Match<select id="match"><option value="">All</option><option value="exact">Matched</option><option value="ambiguous">Ambiguous</option><option value="candidate">Suggestion only</option><option value="not_found">No entry</option><option value="pending">Not yet matched</option></select></label>
+</div>
+<h2 id="model-title" class="sr">Model</h2>
+<div class="picker"><button id="prev" type="button" class="btn icon" aria-label="Previous model">‹</button><label class="grow"><span class="sr">Model</span><select id="model-select"></select></label><button id="next" type="button" class="btn icon" aria-label="Next model">›</button><span id="result-count" class="muted" aria-live="polite"></span></div>
+<div id="model-info" class="model-info"></div>
+<div id="strip" class="cards" aria-label="Comparison: current config, vendor, core catalog"></div>
+</section>
+<details class="panel fold"><summary>Inventory summary and credentials</summary>
 <div id="summary" class="summary"></div>
-<div class="filters"><label>Model list state<select id="state"><option value="">All states</option><option value="known">Known</option><option value="partial">Partial</option><option value="unknown">Unknown</option></select></label></div>
-<div id="results"></div><button id="more" type="button" hidden>Show more</button>
+<div class="filterbar"><label class="compact">Model list<select id="state"><option value="">All states</option><option value="known">Known</option><option value="partial">Partial</option><option value="unknown">Unknown</option></select></label></div>
+<div id="results"></div><button id="more" type="button" class="btn ghost" hidden>Show more</button>
 <p class="hint">Model lists come from the host registry, not a complete provider catalog; completeness and access are unknown. Credential IDs are pseudonyms valid only for this plugin's lifetime.</p>
 </details>
-<details class="notice"><summary>How matching and values work</summary>
+<details class="panel fold"><summary>How matching and values work</summary>
 <p>When this page opens, the public models.dev catalog is downloaded (at most once per 24 hours, no credentials sent) and every reported model is looked up by its ID at first-party providers such as anthropic, openai or google. A model counts as <strong>matched</strong> only if exactly one first-party entry has the identical ID, or the same ID up to letter case (shown as its own rule). For an alias, the upstream model name is matched. Similar IDs are only <strong>suggestions</strong>. models.dev is a supplementary reference, not proof of manufacturer specifications or account access.</p>
-<p>The <strong>core catalog</strong> column shows the core's own model definitions (router-for-me models.json), which the core applies when the config sets no value. OpenAI-compatible providers have no core catalog entry.</p>
-<p>Editable: OpenAI-compatible models (context length, display name, modalities, thinking levels) and OAuth channels (context length). The core has no output-limit field. Every edit is queued; nothing is written before you confirm a preview. Writes use <code>If-Match</code>, so a config changed in the meantime is never overwritten.</p>
+<p>The <strong>core catalog</strong> card shows the core's own model definitions, which the core applies when the config sets no value. OpenAI-compatible providers have no core catalog entry.</p>
+<p>What can be edited depends on the core config schema: OpenAI-compatible models (display name, context window, modalities, reasoning levels and budget), models listed in Claude, Codex, Gemini, xAI or Meta API-key groups (display name, context window, reasoning levels and budget), and OAuth channels (context window only). The core has no per-model field for output limits or capabilities. Every edit is queued; nothing is written before you confirm a preview. Writes use <code>If-Match</code>, so a config changed in the meantime is never overwritten.</p>
 </details>
-<details class="notice"><summary>Manual models.dev lookup</summary>
-<p>Enter the exact models.dev provider ID and model ID.</p><div class="filters"><label>Exact reference provider ID<input id="reference-provider" type="text" maxlength="256" autocomplete="off"></label><label>Exact reference model ID<input id="reference-model" type="text" maxlength="256" autocomplete="off"></label></div><button id="reference-start" type="button">Fetch reference</button> <button id="reference-check" type="button" disabled>Check reference status</button> <button id="reference-cancel" type="button" disabled>Cancel reference fetch</button><p id="reference-status" role="status" aria-live="polite">Not requested.</p><div id="reference-result"></div>
+<details class="panel fold"><summary>Manual models.dev lookup</summary>
+<p>Enter the exact models.dev provider ID and model ID.</p><div class="filterbar"><label class="compact">Provider ID<input id="reference-provider" type="text" maxlength="256" autocomplete="off"></label><label class="compact">Model ID<input id="reference-model" type="text" maxlength="256" autocomplete="off"></label></div><div class="toolbar"><button id="reference-start" type="button" class="btn">Fetch reference</button> <button id="reference-check" type="button" class="btn ghost" disabled>Check status</button> <button id="reference-cancel" type="button" class="btn ghost" disabled>Cancel</button></div><p id="reference-status" class="statusline" role="status" aria-live="polite">Not requested.</p><div id="reference-result"></div>
 </details>
 </main>
 <script>/* EMBEDDED_SCRIPT */</script>

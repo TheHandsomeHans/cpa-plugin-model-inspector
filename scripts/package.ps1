@@ -6,7 +6,7 @@
 param(
     [string] $BuildDirectory = 'dist/apply-v1',
     [string] $OutputDirectory = 'dist/release',
-    [string] $Version = '0.2.0'
+    [string] $Version = '0.3.0'
 )
 $ErrorActionPreference = 'Stop'
 $id = 'model-inspector'

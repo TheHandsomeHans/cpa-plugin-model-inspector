@@ -15,9 +15,10 @@ This guide adds the Model Inspector to an existing EasyCLIProxyAPI installation.
   - The plugin page writes through the core's config API with `If-Match`.
   - The plugin itself never touches `config.yaml`.
 - **What can be written:**
-  - OpenAI-compatible providers: `max-context-length`, `display-name`, input/output modalities, `thinking.levels`.
+  - OpenAI-compatible providers: `display-name`, `max-context-length`, input/output modalities, `thinking.levels` and the thinking budget.
+  - Models listed in Claude, Codex, Gemini, xAI or Meta API-key groups: `display-name`, `max-context-length`, `thinking.levels` and the thinking budget.
   - OAuth channels: `oauth.settings.<channel>` `max-context-length`.
-  - Not output limits; the core config has no field for them.
+  - Not output limits or capabilities; the core config has no per-model field for them.
   - A whole config file, through **Import config** (with a summary and confirmation first).
 - **Side effect of every write:** the core replaces the whole `api-keys.openai-compatibility` list or `oauth.settings` map. **Comments inside are lost**, and keys are sorted alphabetically. The core reformats the rest of the file too.
 
@@ -103,15 +104,15 @@ Copy-Item "$core\plugins" $backup -Recurse
    - Pick a few well-known models in the **Model** dropdown and compare the three cards: Current, Vendor, Core catalog.
 2. **One single change:**
    1. Pick an OpenAI-compatible model whose badge says "models.dev match".
-   2. In the **Current** card, click **Use vendor value** for **Context length**. The old value now appears struck through in red, and the change is queued.
+   2. In the **Current** card, click **Use vendor value** under **Context window**. The old value now appears struck through in red, and the change is queued.
    3. Click **Export config** (in addition to the backup from 1.3).
-   4. Click **Review & apply changes** and check the "old → new" line and the notes.
+   4. Click **Review & apply** and check the "old → new" line and the notes.
    5. Click **Apply previewed changes**. Expect "Saved and read back".
 3. **Check outside the plugin:**
    - Check in EasyCLIProxyAPI's provider editor that the model has the value.
    - Send a normal request through that provider.
    - Check that the other providers still work.
-4. Only then apply more values, for example with **Queue missing vendor values (filtered models)**.
+4. Only then apply more values, for example with **Queue missing vendor values** (acts on the models in the current filter).
 
 ## 4. Rollback
 
@@ -163,5 +164,5 @@ $version = '0.2.0'
 
 - The page verifies saved values. That the core applies them after its asynchronous reload is verified on the test core only.
 - Cores without the optional [auth_kind patch](patches/cliproxyapi-auth-kind.patch) show API-key connections as "Unknown". Editing OpenAI-compatible providers still works.
-- Claude, Codex and Gemini **API-key** groups are not editable yet; only OpenAI-compatible providers and OAuth are.
+- A model listed in several API-key groups of the same provider, or not listed in any, is not editable (adding a model entry would change routing).
 - Vendor values are used only for an exact models.dev match at a first party (letter case may differ). Ambiguous or similar IDs stay suggestions. You can still type values yourself.

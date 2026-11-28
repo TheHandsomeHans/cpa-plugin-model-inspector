@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"cpa-model-inspector/internal/reference"
 )
 
 const planSection = `[{"name":"Fixture-Prov","api-key-entries":[{"api-key":"PLAN-SENTINEL-KEY"}],"models":[{"name":"chat-mini"},{"name":"unknown-model","max-context-length":7}]}]`
@@ -42,12 +44,19 @@ func TestPlanProposeUsesPluginCatalog(t *testing.T) {
 		t.Fatalf("decode: %v %s", err, r.Body)
 	}
 	exact := got.Targets[0]
-	if exact.MatchStatus != "exact" || exact.OutputLimit != float64(8192) || len(exact.Proposals) != 5 {
+	if exact.MatchStatus != "exact" || exact.OutputLimit != float64(8192) || len(exact.Proposals) != 9 {
 		t.Fatalf("exact: %+v", exact)
 	}
 	want := map[string]string{"max-context-length": `200000`, "display-name": `"Chat Mini"`, "input-modalities": `["text","image"]`, "output-modalities": `["text"]`, "thinking.levels": `["low","high"]`}
 	for _, pr := range exact.Proposals {
 		v, _ := json.Marshal(pr.Proposed)
+		if want[pr.Field] == "" {
+			// chat-mini has an effort option: no budget bounds, no booleans.
+			if pr.Status != "unavailable" {
+				t.Fatalf("%s: %s %s", pr.Field, pr.Status, v)
+			}
+			continue
+		}
 		if pr.Status != "missing" || string(v) != want[pr.Field] {
 			t.Fatalf("%s: %s %s", pr.Field, pr.Status, v)
 		}
@@ -144,5 +153,61 @@ func TestPlanApply(t *testing.T) {
 	}
 	if res := planCall(h.p, strings.Repeat(" ", maxPlanBody+1)); res.StatusCode != 400 {
 		t.Fatalf("oversize: %d", res.StatusCode)
+	}
+}
+
+func TestPlanAPIKeyFamily(t *testing.T) {
+	h := newCatalogHarness(t, hostModels)
+	h.refresh(t, false)
+	section := `[{"api-key":"PLAN-SENTINEL-KEY","base-url":"https://example.invalid","models":[{"name":"chat-mini","alias":"my-chat","thinking":{"levels":["low"]}}]}]`
+	r := planCall(h.p, `{"action":"propose","kind":"claude-api-key","section":`+section+`,"targets":[{"provider":"claude","model_id":"my-chat"},{"provider":"claude","model_id":"absent"}]}`)
+	if r.StatusCode != 200 || strings.Contains(string(r.Body), "PLAN-SENTINEL-KEY") {
+		t.Fatalf("propose: %d %s", r.StatusCode, r.Body)
+	}
+	var got struct {
+		Targets []struct {
+			Error, Path, Upstream, Alias string
+			MatchID                      string `json:"match_id"`
+			Proposals                    []any  `json:"proposals"`
+		} `json:"targets"`
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal(r.Body, &got); err != nil || len(got.Targets) != 2 || len(got.Warnings) != 2 || !strings.Contains(got.Warnings[0], "api-keys.claude list") {
+		t.Fatalf("decode: %v %s", err, r.Body)
+	}
+	if a := got.Targets[0]; a.Error != "" || a.Path != "api-keys.claude[0].models[alias=my-chat]" || a.Upstream != "chat-mini" || a.MatchID != "chat-mini" || len(a.Proposals) != 7 {
+		t.Fatalf("family target: %s", r.Body)
+	}
+	if !strings.Contains(got.Targets[1].Error, "adding one would change routing") {
+		t.Fatalf("absent model: %s", r.Body)
+	}
+	apply := planCall(h.p, `{"action":"apply","kind":"claude-api-key","section":`+section+`,"changes":[{"target":{"provider":"claude","model_id":"my-chat"},"field":"thinking.zero-allowed","value":false}]}`)
+	var res struct {
+		SectionJSON string `json:"section_json"`
+	}
+	if apply.StatusCode != 200 || json.Unmarshal(apply.Body, &res) != nil || !strings.Contains(res.SectionJSON, `"thinking":{"levels":["low"],"zero-allowed":false}`) {
+		t.Fatalf("apply: %d %s", apply.StatusCode, apply.Body)
+	}
+	// Outside section_json the key never appears.
+	if strings.Count(string(apply.Body), "PLAN-SENTINEL-KEY") != 1 {
+		t.Fatalf("key echoed outside section_json: %s", apply.Body)
+	}
+	bad := planCall(h.p, `{"action":"apply","kind":"claude-api-key","section":`+section+`,"changes":[{"target":{"provider":"claude","model_id":"my-chat"},"field":"thinking.zero-allowed","value":"false"}]}`)
+	if bad.StatusCode != 422 || strings.Contains(string(bad.Body), "PLAN-SENTINEL-KEY") {
+		t.Fatalf("string bool: %d %s", bad.StatusCode, bad.Body)
+	}
+}
+
+func TestToPatchReferenceBudget(t *testing.T) {
+	var r referenceResult
+	r.ReasoningOptions.Present = true
+	r.ReasoningOptions.Value = []reference.ReasoningOption{{Kind: "budget_tokens", Min: reference.Optional[int64]{Present: true, Value: 1024}, Max: reference.Optional[int64]{Present: true, Value: 32000}}}
+	ref := toPatchReference(r)
+	if ref.BudgetMin == nil || *ref.BudgetMin != 1024 || ref.BudgetMax == nil || *ref.BudgetMax != 32000 {
+		t.Fatalf("budget: %+v", ref)
+	}
+	r.ReasoningOptions.Value[0].Kind = "effort"
+	if ref := toPatchReference(r); ref.BudgetMin != nil || ref.BudgetMax != nil {
+		t.Fatalf("effort option carried bounds: %+v", ref)
 	}
 }
