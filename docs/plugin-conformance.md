@@ -58,4 +58,4 @@ Status: **met**, **deviation** (with the reason), **n/a**, or **not verifiable**
 | Page works in the web UI (same-origin iframe) | met | `frame-ancestors 'self'` on the resource only; JSON routes keep `'none'` |
 | Bottom-right corner left free for the injected `<cpa-plugin-controls>` toolbar | met | `main` has extra bottom padding |
 | Light/dark via `prefers-color-scheme` | met | `color-scheme: light dark`, system colors, `light-dark()` |
-| Plugin update check of the app (`Failed to fetch latest GitHub release`) | not verifiable | The app's own update check does not use the core's `plugins.store-auth`. It returns 404 for a private repository and works once the repository is public. |
+| Plugin update check of the app (`Failed to fetch latest GitHub release`) | met | The repository is public since 28 November 2026; anonymous requests for `store/registry.json` and `releases/latest` return 200. The app's own update check does not use `plugins.store-auth`, so a private repository showed 404. |

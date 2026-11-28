@@ -24,9 +24,9 @@ This guide adds the Model Inspector to an existing EasyCLIProxyAPI installation.
 
 ## 1. Preparation
 
-### 1.1 GitHub token for a private store
+### 1.1 GitHub token (only for a private fork)
 
-Skip this step once the repository is public. A private repository needs read access for the core: for `store/registry.json` and for the release files.
+The repository is public since 28 November 2026, so this step is not needed. It applies only if you install from a private fork, which needs read access for `store/registry.json` and the release files.
 
 1. Create a new token on GitHub under **Settings → Developer settings → Personal access tokens → Fine-grained tokens**:
    - **Repository access:** Only select repositories → `cpa-plugin-model-inspector`.
@@ -64,7 +64,7 @@ Copy-Item "$core\plugins" $backup -Recurse
 
 ## 2. Add the store and install
 
-1. **Add the store source.** Add these entries under the existing `plugins:` section of `config.yaml`. Use EasyCLIProxyAPI's config editor, or a text editor while EasyCLIProxyAPI is closed. `store-auth` is only needed while the repository is private:
+1. **Add the store source.** Add these entries under the existing `plugins:` section of `config.yaml`. Use EasyCLIProxyAPI's config editor, or a text editor while EasyCLIProxyAPI is closed. `store-auth` is only needed for a private fork; with the public repository, `store-sources` alone is enough:
 
    ```yaml
    plugins:
