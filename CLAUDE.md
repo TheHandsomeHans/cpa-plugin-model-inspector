@@ -18,7 +18,8 @@ Native Go plugin (CLIProxyAPI C ABI 1, `c-shared` DLL) for EasyCLIProxyAPI. Goal
 ## Layout
 
 - `cmd/model-inspector/` – C ABI entry (`main.go`), Windows ABI tests
-- `internal/hostplugin/` – plugin logic, management routes, embedded UI (`resource.html/js/css`), models.dev download (`reference.go`)
+- `internal/hostplugin/` – plugin logic, management routes, embedded UI (`resource.html/js/css`, `icon.svg` = copy of the root `icon.svg`, a test keeps them identical), models.dev download (`reference.go`)
+- Writable config: the core schema decides (see `RECON.md` capability matrix). A configured `thinking` object replaces the catalog profile in the core, never write partial thinking objects.
 - `internal/catalog/` – normalized metadata model with provenance, comparison/recommendation
 - `internal/reference/` – models.dev catalog parser
 - `internal/transport/` – bounded, SSRF-safe HTTP fetch (headers/proxy)
